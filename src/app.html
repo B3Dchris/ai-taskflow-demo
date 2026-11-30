@@ -917,6 +917,38 @@ details.mgrp>summary{grid-template-columns:minmax(0,1fr) 56px auto auto}.mgt{dis
 .posvid .ymedia>.posfig{background:var(--surface-2);border-radius:var(--r-md);padding:10px}
 .posvid .ymedia>.posfig svg{max-height:170px}
 .trlinks{display:flex;flex-wrap:wrap;gap:4px 14px}
+/* families: Me's strip (the parent and each kid, a fees dot, next class), who's coming toggles, family lines */
+.famstrip{display:flex;flex-wrap:wrap;gap:6px 4px}
+.famp{display:flex;flex-direction:column;align-items:center;gap:3px;width:76px;min-height:44px;background:none;border:0;padding:2px 0;color:var(--ink);font:inherit;cursor:pointer}
+.famp b{font-size:14px;max-width:76px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.famp small{font-size:12px;color:var(--ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.famav{position:relative;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:1px solid var(--edge);box-shadow:var(--sh-1);font-weight:800;font-size:18px;color:var(--ink);flex:none}
+.famav.you{background:var(--blue);color:var(--on-blue);border-color:var(--blue)}.famav.add{border-style:dashed;box-shadow:none;background:none;color:var(--blue);font-size:26px;font-weight:600}
+.famav.big{width:64px;height:64px;font-size:21px}
+.fdot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--ink-2);margin-right:6px;vertical-align:0}
+.famav .fdot{position:absolute;right:-1px;bottom:1px;width:16px;height:16px;margin:0;border:3px solid var(--bg)}
+.fdot.owed{background:var(--bad)}.fdot.checking{background:var(--warn)}.fdot.paid{background:var(--good)}
+.famfee{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--edge);box-shadow:inset 3px 0 0 var(--bad),var(--sh-1);border-radius:var(--r-md);padding:10px 12px;color:var(--ink);font:inherit;min-height:52px}
+.famfee>span:first-child{display:flex;flex-direction:column;min-width:0}.famfee b.mono{font-size:18px}.famfee .btn{pointer-events:none;flex:none}
+.famnext{border-radius:var(--r-md);background:var(--surface);border:1px solid var(--edge);overflow:hidden}
+.famrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:0 4px;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:11px 12px;min-height:46px;color:var(--ink);font:inherit}
+.famrow:first-child{border-top:0}.famrow>span.muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.famrow .mono{white-space:nowrap}
+.famwho{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.whob{min-height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font:inherit;font-weight:600;font-size:15px;display:inline-flex;align-items:center;gap:6px}
+.whob[aria-pressed="true"]{background:var(--good);border-color:var(--good);color:var(--bg)}.whob.wait[aria-pressed="true"]{background:var(--warn-soft);border-color:var(--warn);color:var(--ink)}
+.whob:disabled{opacity:.75}
+#sheet .famwho{justify-content:flex-start}
+.famline .small{display:flex;align-items:center;flex-wrap:wrap;gap:0 5px}.famline .fdot{margin:0}
+/* the JitsFlow team's tab: Needs you, three tiles, a row a sheet; two columns on a computer */
+.needlist{border-radius:var(--r-lg);background:var(--surface);border:1px solid var(--edge);box-shadow:var(--sh-1);overflow:hidden}
+.needrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-top:1px solid var(--line);min-height:56px}
+.needrow:first-child{border-top:0}.needrow .btn{min-height:44px;white-space:nowrap}
+.needic{width:26px;height:26px;border-radius:50%;background:var(--bad-soft);color:var(--bad);font-weight:800;display:grid;place-items:center;font-size:15px}
+.needt{display:flex;flex-direction:column;min-width:0}.needt b,.needt span{overflow-wrap:anywhere}
+.nothing{display:flex;align-items:center;gap:10px;margin:0;padding:14px;border-radius:var(--r-lg);background:var(--good-soft);font-weight:700}.nothing span{color:var(--good);font-size:20px}
+#teamtiles .mtile{min-height:72px;cursor:pointer}
+.teamgrid{display:grid;gap:26px;align-items:start}
+@media (min-width:1024px){html.wideview #app.wrap{max-width:1120px}.teamgrid{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px}}
+nav.tabs .wrap[data-n="6"] button{font-size:10.5px;letter-spacing:0;padding-inline:0}
 </style>
 
 <main class="wrap app" id="app"></main>
@@ -931,6 +963,7 @@ details.mgrp>summary{grid-template-columns:minmax(0,1fr) 56px auto auto}.mgt{dis
   <button data-a="tab" data-v="coach-money" hidden><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 9.5v5M17.5 9.5v5"/></svg>Money</button>
   <button data-a="tab" data-v="coach-gym" hidden><svg viewBox="0 0 24 24"><path d="M4 20V9l8-5 8 5v11M9 20v-6h6v6"/></svg>Gym</button>
   <button data-a="tab" data-v="coach-me" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/></svg>Me</button>
+  <button data-a="tab" data-v="team" hidden><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/></svg>Team</button>
 </div></nav>
 <div class="sheet" id="sheet" hidden></div>
 <div class="sheetbar" id="sheetbar" hidden></div>
@@ -2234,7 +2267,7 @@ const initials=n=>{const w=String(n||"").trim().split(/\s+/).filter(Boolean);ret
 function header(){const g=API.me&&API.me.gym;
   const brand=g?`<div class="brand gymbrand">${g.logo?`<img src="${esc(g.logo)}" alt="" class="gbl">`:""}<span><b>${esc(g.name)}</b><small>Powered by JitsFlow.com</small></span></div>`:`<div class="brand"><span class="mark" aria-hidden="true"></span>JitsFlow</div>`;
   const who=API.me?`<span class="avatar" role="img" aria-label="${esc(initials(API.me.name))}: signed in as ${esc(API.me.name)}" title="${esc(API.me.name)}">${esc(initials(API.me.name))}</span>`:API.on&&!inClaude()?`<button class="sync who" data-a="auth" data-v="login">Sign in</button>`:"";
-  return `<header class="top">${brand}<div class="row"><span class="sync" id="sync" role="status" data-s="${S.syncState}">${esc(S.sync)}</span>${who}</div></header>${pvBar()}${famBar()}`}
+  return `<header class="top">${brand}<div class="row"><span class="sync" id="sync" role="status" data-s="${S.syncState}">${esc(S.sync)}</span>${who}</div></header>${pvBar()}`}
 /* ============ VIEWS ============ */
 /* What used to be on Home, now under the programme on Train: how the last class went, a competition coming up, a mission for
    the next class, and (studying on your own) this week's days and the focus block. */
@@ -2750,8 +2783,9 @@ function trainSetSheet(redraw){S.ui.sheet={k:"trainset"};S.ui.stack=[];openSheet
 function viewMe(){
   const st=P().settings,b=blockIndex();const hand=st.hand||"left";
   if(API.me&&API.me.gym&&!isCoach()&&API.pay===undefined){API.pay=null;loadPay().then(()=>{if(S.ui.tab==="me"&&!S.ui.sheet)render()})}
-  const meName=API.me&&API.me.name,meGym=API.me&&API.me.gym&&API.me.gym.name;
-  return `${header()}<div class="stack-lg"><section class="hero dk pagehero" aria-label="Me"><div class="hero-t"><span class="eyebrow">Me</span><h1>${meName?esc(meName):"Your settings"}</h1><p>${meGym?`Training at ${esc(meGym)}`:API.me?"Studying on your own":"Your account, belt, appearance and data"}</p></div></section>
+  const fam=typeof isFam==="function"&&isFam(),meName=API.me&&(fam&&API.me.account?API.me.account.name:API.me.name),meGym=API.me&&API.me.gym&&API.me.gym.name;
+  return `${header()}<div class="stack-lg"><section class="hero dk pagehero" aria-label="Me"><div class="hero-t"><span class="eyebrow">Me</span><h1>${meName?esc(meName):"Your settings"}</h1>${meGym?`<p>${fam?"":"Training at "}${esc(meGym)}</p>`:API.me?"<p>Studying on your own</p>":""}</div></section>
+  ${fam?famStrip():""}
   ${API.me&&API.me.gym&&!isCoach()?`<div class="list navrows"><button class="navrow" data-a="mypay" id="mepay"><span><b>Payments and receipts</b><span class="small muted">${API.pay&&myOwed(API.pay)>0?`${money(myOwed(API.pay),API.pay.currency)} due · `:""}${API.pay&&(API.pay.payments||[]).length?`${API.pay.payments.length} payment${API.pay.payments.length>1?"s":""}`:"History"}${API.pay&&(API.pay.packs||[]).length?" · packs":""}${API.pay&&API.pay.autopay?(API.pay.autopay.on?" · paid by card":" · pay automatically"):""}</span></span><span class="chev" aria-hidden="true">›</span></button></div>`:""}
   ${accountSection()}
   ${isCoach()?"":gymCard(false,true)}
@@ -2766,7 +2800,7 @@ function viewMe(){
 /* ============ ROUTING & EVENTS ============ */
 // Members: Map, Classes, Train, Me. Coaches: Today, Schedule, Members, Money and Gym (head coach) or Me (other coaches); their own
 // training (the Map and the Train page) opens from Gym or Me, with the coach tabs kept.
-const TABS=["map","classes","train","me"];
+const TABS=["map","classes","train","me","team"];
 // Old addresses (bookmarks, links in messages and emails) open the new places: Home is the Map, Learn and Journal are Train.
 const OLDTAB={home:"map",today:"map",book:"classes",flow:"map","train-map":"map","learn-map":"map",belts:"train-belt",log:"train-log",settings:"me",learn:"train","learn-moves":"train","learn-belt":"train-belt",journal:"train-log",
   coach:"coach-home","coach-today":"coach-home","coach-classes":"coach-schedule","coach-students":"coach-members"};
@@ -2784,17 +2818,20 @@ function render(){
   // (A coach is on the Map only when they asked for it: My training, a position link, or reopening the app on it. Opening the app
   // anywhere else, or an old Home link, is their Today.)
   const mg=managing(),own=mg&&(S.ui.tab==="train"||S.ui.tab==="map"&&S.ui.mapAsked)&&isCoach()&&!API.preview&&!API.support;
-  if(mg&&S.ui.tab!=="coach"&&!own)return go("coach-"+(COACH.view||"home"),true);
+  // The Team tab is the JitsFlow team's, whether they coach or train; nobody else lands on it.
+  if(S.ui.tab==="team"&&!(typeof isTeamUser==="function"&&isTeamUser()))return go(mg?"coach-"+(COACH.view||"home"):"map",true);
+  if(mg&&S.ui.tab!=="coach"&&S.ui.tab!=="team"&&!own)return go("coach-"+(COACH.view||"home"),true);
   if(!mg&&S.ui.tab==="coach")return go("map",true);
   {const v0=COACH.view,head=isHead()||!!API.preview,fix=!COACH_VIEWS.includes(v0)||v0==="money"&&!isHead()?"home":v0==="gym"&&!head?"me":v0==="me"&&head?"gym":null; // Money and Gym: the head coach's; Me: other coaches'
     if(mg&&fix){COACH.view=fix;if(S.ui.tab==="coach")try{history.replaceState(null,"","#coach-"+fix)}catch(e){}}}
   const v=S.ui.tab,inGym=!!(API.me&&API.me.gym&&!isCoach()),hd=isHead()||!!API.preview;
-  const show={map:!mg,classes:!mg&&inGym,train:!mg,me:!mg,"coach-home":mg,"coach-schedule":mg,"coach-members":mg,"coach-money":mg&&isHead(),"coach-gym":mg&&hd,"coach-me":mg&&!hd};
+  const show={map:!mg,classes:!mg&&inGym,train:!mg,me:!mg,"coach-home":mg,"coach-schedule":mg,"coach-members":mg,"coach-money":mg&&isHead(),"coach-gym":mg&&hd,"coach-me":mg&&!hd,team:typeof isTeamUser==="function"&&isTeamUser()};
   const cur=v==="coach"?"coach-"+(COACH.view==="comps"?"members":COACH.view):own?(hd?"coach-gym":"coach-me"):v;
   document.querySelectorAll("nav.tabs [data-v]").forEach(b=>{b.hidden=!show[b.dataset.v];b.setAttribute("aria-current",b.dataset.v===cur?"page":"false")});
   {const b=document.querySelector(`nav.tabs [data-v="${cur}"]`);document.title=(b?b.textContent.trim()+" · ":"")+"JitsFlow"} // the screen reader and the phone's app switcher say which screen this is
   {const w=document.querySelector("nav.tabs .wrap");if(w)w.dataset.n=Object.values(show).filter(Boolean).length}
-  app.innerHTML=v==="coach"?viewCoach():v==="classes"?viewBook():v==="train"?viewTrain():v==="me"?viewMe():viewMap();
+  document.documentElement.classList.toggle("wideview",v==="team");
+  app.innerHTML=v==="coach"?viewCoach():v==="team"?viewTeam():v==="classes"?viewBook():v==="train"?viewTrain():v==="me"?viewMe():viewMap();
   if(S.ui.sheet&&!document.getElementById("sheet").hidden){const k=S.ui.sheet.k; // an open Gym or settings sheet shows what just loaded or changed
     if(GYMSHEETS.has(k)&&isCoach()){if(k==="invite")inviteSheet(true);else gymSec(S.ui.sheet.id,true)}else if(k==="trainset")trainSetSheet(true)}
   if(isMap()){drawFlowLines(true);if(document.fonts&&document.fonts.status!=="loaded")document.fonts.ready.then(()=>drawFlowLines())}
@@ -2837,7 +2874,11 @@ document.addEventListener("click",e=>{
     case "authmode": S.ui.authMode=v;S.ui.resetSent=null;authSheet();break;
     case "authlink": authLink(v);break;
     case "authkids": authKids(v);break;
-    case "famopen": famSheet();break;
+    case "famperson": famPersonSheet(v);break;
+    case "famadd": famAddSheet();break;
+    case "famclasses": hideSheet();go("classes");break;
+    case "traintoo": trainToo();break;
+    case "famrsvp": doBook(v,el.getAttribute("aria-pressed")!=="true",false,el.dataset.who);break;
     case "famswitch": famSwitch(v);break;
     case "kidclaim": kidClaim(el);break;
     case "joingym": joinGym(v);break;
@@ -2845,7 +2886,7 @@ document.addEventListener("click",e=>{
     case "delacct": S.ui.delOpen=true;render();break;
     case "delcancel": S.ui.delOpen=false;render();break;
     case "rsvp": doBook(v,el.dataset.going==="1");break;
-    case "rsvpsure": closeSheet();doBook(v,true,true);break;
+    case "rsvpsure": closeSheet();doBook(v,true,true,el.dataset.who);break;
     case "checkin": doCheckin(v);break;
     case "bookopen": bookSheet(v);break;
     case "bookview": S.ui.bookView=v;render();break;
@@ -2917,6 +2958,10 @@ document.addEventListener("click",e=>{
     case "supexit": supExit(el);break;
     case "supend": supEnd();break;
     case "dashload": dashLoad();break;
+    case "teamsheet": teamSheet(v);break;
+    case "teamwhy": teamWhy(v);break;
+    case "teamgym": teamGym(v);break;
+    case "psverifyopen": psvSheet(v);break;
     case "adsshow": adsFeed(false);break;
     case "adsnew": if(!ADS.ask){ADS.ask=true;dashSheet(true)}else adsFeed(true);break;
     case "adscopy": copyText(String(v||""));break;

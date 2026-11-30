@@ -494,19 +494,20 @@ function startSite() {
       await p.context().close(); }
     // The Outreach screen: only for admins.
     { const p = await phone(coach.cookie()); await p.goto(BASE + "/app/#coach-gym"); await wait(1500);
-      ok(await ev(p, () => !document.querySelector('[data-a="outopen"]')), "a coach doesn't see Outreach"); await p.context().close(); }
+      ok(await ev(p, () => !document.querySelector('[data-a="outopen"]') && document.querySelector('nav.tabs [data-v="team"]').hidden), "a coach doesn't see Outreach (no Team tab)"); await p.context().close(); }
     const ap = await phone(admin.cookie());
     await ap.goto(BASE + "/app/#me"); await wait(1500);
-    ok(await ev(ap, () => !!document.querySelector('#outpanel [data-a="outopen"]')), "the admin sees Outreach in Me");
+    ok(await ev(ap, () => !document.querySelector('nav.tabs [data-v="team"]').hidden && !document.getElementById("outpanel")), "the admin has the Team tab (Outreach is there now, not in Me)");
+    const openOut = async () => { await ev(ap, () => { if (!document.getElementById("sheet").hidden) hideSheet(); go("team"); }); await wait(1500); await ap.tap('#teamrows [data-a="teamsheet"][data-v="outreach"]'); await wait(1200); };
     const closeIntro = async (p) => { if (await ev(p, () => S.ui.sheet && S.ui.sheet.k === "onboard")) await p.tap('#sheetbar [data-a="obdone"]'); await wait(200); };
     await closeIntro(ap); await ev(ap, () => go("me")); await wait(300);
     ok(await ev(ap, () => document.getElementById("sheet").hidden), "Me opens with no sheet over it: " + (await ev(ap, () => JSON.stringify(S.ui.sheet) + document.getElementById("sheet").innerText.slice(0, 200))));
-    await ap.tap('[data-a="outopen"]'); await wait(1200);
+    await openOut();
     let txt = await ev(ap, () => document.getElementById("sheet").innerText);
     ok(/Outreach/.test(txt) && /Fifth Gym/.test(txt) && /Claimed/.test(txt) && /Opted out/.test(txt), "the list shows each gym with its status: " + txt.slice(0, 300).replace(/\n/g, " | "));
     ok(await ev(ap, () => document.documentElement.scrollWidth <= 390), "Outreach: no sideways scroll");
     const G = await mk("Sixth Gym", "sixth.test");
-    await ap.tap('[data-a="back"]'); await wait(300); await ap.tap('[data-a="outopen"]'); await wait(1200);
+    await ap.tap('[data-a="back"]'); await wait(300); await openOut();
     await ap.tap(`[data-a="outpro"][data-v="${G.id}"]`); await wait(1000);
     txt = await ev(ap, () => document.getElementById("sheet").innerText + " " + document.getElementById("sheetbar").innerText);
     ok(/Sixth Gym/.test(txt) && /Copy email HTML/.test(txt) && /Copy plain text/.test(txt) && /Re-import/.test(txt) && /Delete/.test(txt) && /Build gym/.test(txt) && /No gym built yet/.test(txt) && /View email/.test(txt) && /Send email/.test(txt), "a gym's page: build, email, copy, send, re-import, delete: " + txt.slice(0, 300).replace(/\n/g, " | "));
@@ -546,13 +547,18 @@ function startSite() {
       ok(await ev(p, () => document.documentElement.scrollWidth <= 390) && !p.errs.length, "Gym tab: no sideways scroll, no script errors " + p.errs.join(", "));
       // The team accepts it from the dashboard.
       const a2 = await phone(admin.cookie()); await a2.goto(BASE + "/app/#me"); await wait(1500); await closeIntro(a2); await ev(a2, () => { if (!document.getElementById("sheet").hidden) hideSheet(); go("me"); }); await wait(300);
-      await a2.tap('[data-a="dashopen"]'); await wait(2500);
+      await ev(a2, () => go("team")); await wait(2500);
       const gH = (await row(H.id)).gym_id;
-      ok(await ev(a2, () => /Seventh Gym/.test(document.getElementById("dash-beta").innerText) && /A check-in kiosk/.test(document.getElementById("dash-beta").innerText) && /Built, not claimed/.test(document.getElementById("sheet").innerText)), "the dashboard's Beta section lists the applicant; the funnel shows built gyms");
+      ok(await ev(a2, () => [...document.querySelectorAll("#teamneeds .needrow")].some((r) => /Beta application/.test(r.innerText) && /Seventh Gym/.test(r.innerText) && r.querySelector('[data-a="teamsheet"][data-v="beta"]'))), "Team's Needs you lists the beta application, with Open");
+      await a2.tap('#teamrows [data-a="teamsheet"][data-v="outreach"]'); await wait(1500);
+      ok(await ev(a2, () => /\d+ built/.test((document.getElementById("outfunnel") || {}).innerText || "")), "Outreach shows the funnel, built gyms included: " + (await ev(a2, () => (document.getElementById("outfunnel") || {}).innerText)));
+      await ev(a2, () => hideSheet()); await wait(200);
+      await a2.tap('#teamneeds [data-a="teamsheet"][data-v="beta"]'); await wait(1200);
+      ok(await ev(a2, () => /Seventh Gym/.test(document.getElementById("dash-beta").innerText) && /A check-in kiosk/.test(document.getElementById("dash-beta").innerText)), "Open: the Beta sheet lists the applicant and what they want");
       await a2.tap(`[data-a="betaopen"][data-v="${gH}"]`); await wait(300); await a2.fill("#betaadm [name=features]", "kiosk"); await a2.tap('#betaadm [type=submit]'); await wait(1500);
       const hb = (await gym(gH)).beta;
       ok(hb.status === "accepted" && hb.feeCents === 0 && hb.feeUntil === beta.addMonths(today, 6) && hb.afterCents === 4900 && JSON.stringify(hb.features) === '["kiosk"]', "Accept from the dashboard: the default deal and the feature: " + JSON.stringify(hb));
-      ok(await ev(a2, () => /In the beta/.test(document.getElementById("dash-beta").innerText) && document.documentElement.scrollWidth <= 390) && !a2.errs.length, "the dashboard shows it in the beta; no sideways scroll; no script errors " + a2.errs.join(", "));
+      ok(await ev(a2, () => /In the beta/.test(document.getElementById("dash-beta").innerText) && document.documentElement.scrollWidth <= 390) && !a2.errs.length, "the Beta sheet shows it in the beta; no sideways scroll; no script errors " + a2.errs.join(", "));
       await a2.context().close();
       await ev(p, () => { COACH.beta = undefined; COACH.bill = undefined; return api("GET", "/me").then((j) => { API.me = j.me; render(); }); }); await wait(1500);
       ok(await ev(p, () => /You're in the beta/.test(document.getElementById("betacard").innerText) && /Free until .*, then R49\/month \(instead of R99\)/.test(document.getElementById("betacard").innerText) && !!document.querySelector(".betapill")), "the gym sees it: in the beta, free until …, a Beta pill");

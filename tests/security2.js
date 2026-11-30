@@ -347,9 +347,10 @@ function client(base) {
         const ac = await br.newContext({ ...devices["iPhone 13"] }); await ac.addCookies([{ name: "jf_s", value: ADMIN.cookie().replace(/^jf_s=/, ""), url: `http://127.0.0.1:${port}` }]);
         const ap = await ac.newPage(); ap.on("pageerror", (e) => errs.push(e.message)); await ap.goto(`http://127.0.0.1:${port}/app/`); await ap.waitForTimeout(1000);
         await ap.evaluate(() => dashOpen()); await ap.waitForTimeout(1500);
-        ok(await ap.evaluate(() => /Cancel by hand in PayFast: a member's saved card at India BJJ/.test(document.getElementById("sheet").innerText)), "the team's dashboard lists the cancel to do by hand");
-        await ap.tap('#dashsystem [data-a="pfseen"]'); await ap.waitForTimeout(1200);
-        ok(await ap.evaluate(() => !/Cancel by hand in PayFast: a member's saved card at India BJJ/.test(document.getElementById("sheet").innerText)) && (await pool.query("select seen_at from payfast_ops where token_hash='x-hash'")).rows[0].seen_at, "Done takes it off");
+        const cancelRow = () => ap.evaluate(() => [...document.querySelectorAll("#teamneeds .needrow")].some((r) => /Cancel by hand in PayFast/.test(r.innerText) && /a member's saved card at India BJJ/.test(r.innerText)));
+        ok(await cancelRow(), "the Team tab's Needs you lists the cancel to do by hand");
+        await ap.tap('#teamneeds [data-a="pfseen"]'); await ap.waitForTimeout(1500);
+        ok(!(await cancelRow()) && (await pool.query("select seen_at from payfast_ops where token_hash='x-hash'")).rows[0].seen_at, "Done takes it off");
         ok(!errs.length, "no errors in the app: " + errs.join(" | "));
       } finally { await br.close(); }
     }

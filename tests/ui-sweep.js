@@ -14,7 +14,7 @@ const XSS = `<img src=x onerror="window.__x=1">`;
   const pool = new Pool({ connectionString: DB });
   await pool.query("drop table if exists payfast_ops, card_checkouts, payfast_flags, assistant_proposals, autopay_charges, autopay, class_skips, plan_breaks, left_owing, packs, pop_files, competitors, competitions, plans, password_resets, payments, attendance, classes, training_logs, progress, sessions, users, gyms cascade");
   const port = 9100 + Math.floor(Math.random() * 90), URL = `http://localhost:${port}`;
-  const env = { ...process.env, PORT: String(port), DATABASE_URL: DB }; delete env.RESEND_API_KEY; delete env.ANTHROPIC_API_KEY; delete env.GA_ID;
+  const env = { ...process.env, PORT: String(port), DATABASE_URL: DB }; delete env.RESEND_API_KEY; delete env.ANTHROPIC_API_KEY; delete env.GA_ID; env.JF_ADMIN_EMAILS = "team@sweep.test,teamcoach@sweep.test";
   const srv = spawn("node", [path.resolve(__dirname, "../server.js")], { env, stdio: ["ignore", "ignore", "inherit"] });
   for (let i = 0; i < 60; i++) { try { await fetch(URL + "/healthz"); break; } catch (e) { await wait(150); } }
   const b = await chromium.launch();
@@ -47,27 +47,40 @@ const XSS = `<img src=x onerror="window.__x=1">`;
     for (let i = 0; i < 60; i++) await pool.query("insert into payments(gym_id,user_id,amount_cents,paid_on,reference) values($1,$2,65000,current_date-$3::int,$4)", [g1, studs[i].id, i % 30, "REF " + i]);
     await pool.query("insert into training_logs(user_id,id,date,data) select $1, 'l'||g, current_date-g, jsonb_build_object('date', (current_date-g)::text, 'type','Class','mins',90,'rolls',5,'worked',$2::text) from generate_series(1,40) g", [studs[0].id, "Worked " + XSS]);
 
+    // A parent who trains, with two kids on their login (Phase 3: the family at once), and the JitsFlow team (one without a gym, one who coaches).
+    const parent = await mk("student", "Thandi Parent " + XSS, "parent@sweep.test");
+    const kidIds = []; for (const n of ["Lwazi Parent", "Ayanda " + XSS]) kidIds.push(String((await pool.query("insert into users(gym_id,role,name,parent_id,parent_name,plan_id,created_at) values($1,'student',$2,$3,'Thandi',$4,now()-interval '90 days') returning id", [g1, n, parent.id, plan])).rows[0].id));
+    await pool.query("insert into attendance(class_id,user_id,going) select c.id, u.id, true from classes c, users u where c.gym_id=$1 and c.starts_at > now() and c.kind <> 'private' and u.id = any($2) order by c.starts_at limit 2 on conflict do nothing", [g1, kidIds]);
+    const team = await mk("student", "Team Member", "team@sweep.test"), teamCoach = await mk("coach", "Team Coach", "teamcoach@sweep.test");
+    await pool.query("update users set gym_id=null where id=$1", [team.id]);
+    await pool.query("update users set email_verified_at=now(), email_verified_for=email where id = any($1)", [[team.id, teamCoach.id]]);
+
     const SCREENS = {
       anon: ["map", "train", "train-belt", "train-log", "me"],
       student: ["map", "train", "train-belt", "train-log", "classes", "classes:private", "classes:comps", "me"],
       coach: ["coach-home", "coach-schedule", "coach-schedule:month", "coach-members", "coach-members:insights", "coach-comps", "coach-money", "coach-money:payments", "coach-gym",
         "coach-gym:profile", "coach-gym:plans", "coach-gym:pay", "coach-gym:coaches", "coach-gym:look", "coach-gym:plan", "coach-gym:bookings", "coach-gym:wa", "coach-gym:support", "coach-gym:account", "coach-gym:invite"],
       study: ["map", "train", "train-belt", "train-log"], // a coach's own training (My training), under the coach tabs
+      parent: ["map", "classes", "classes:book", "me", "me:fam", "me:pay"],
+      team: ["team", "team:gyms", "team:signups", "team:visitors", "team:beta", "team:outreach", "team:why"],
+      teamcoach: ["coach-home", "team", "team:gyms"],
       coach2: ["coach-home", "coach-schedule", "coach-members", "coach-members:insights", "coach-comps", "coach-me", "coach-me:profile", "coach-me:invite", "train"],
     };
-    const roles = { anon: null, student: studs[0].tok, coach: coach.tok, study: coach.tok, coach2: coach2.tok };
+    const roles = { anon: null, student: studs[0].tok, coach: coach.tok, study: coach.tok, coach2: coach2.tok, parent: parent.tok, team: team.tok, teamcoach: teamCoach.tok };
     for (const [sizeName, dev] of SIZES) for (const scheme of ["light", "dark"]) for (const [role, tok] of Object.entries(roles)) {
       const ctx = await b.newContext({ ...dev, colorScheme: scheme });
       if (tok) await ctx.addCookies([{ name: "jf_s", value: tok, url: URL }]);
       await ctx.addInitScript((r) => { try { if (r === "anon") localStorage.setItem("rtb.progress", JSON.stringify({ settings: { onboarded: true } })); } catch (e) {} }, role);
       const p = await ctx.newPage(); const errs = []; p.on("pageerror", (e) => errs.push(e.message)); p.on("dialog", (d) => { errs.push("dialog opened: " + d.message()); d.dismiss(); });
-      await p.goto(URL + "/app/" + (role === "coach" || role === "coach2" ? "#coach-home" : "#today")); await p.waitForTimeout(1600);
+      await p.goto(URL + "/app/" + (role === "coach" || role === "coach2" || role === "teamcoach" ? "#coach-home" : "#today")); await p.waitForTimeout(1600);
       await p.evaluate(async () => { if (S.ui.sheet) { if (S.ui.sheet.k === "onboard") { P().settings.onboarded = true; saveProgress(); } hideSheet(); } });
       const tag = `${role} · ${sizeName} · ${scheme}`;
       const navOk = await p.evaluate((r) => { const vis = [...document.querySelectorAll("nav.tabs button")].filter((x) => !x.hidden).map((x) => x.dataset.v || x.dataset.a);
         if (r === "coach") return vis.join() === "coach-home,coach-schedule,coach-members,coach-money,coach-gym";
         if (r === "coach2") return vis.join() === "coach-home,coach-schedule,coach-members,coach-me";
-        if (r === "student") return vis.join() === "map,classes,train,me";
+        if (r === "student" || r === "parent") return vis.join() === "map,classes,train,me";
+        if (r === "team") return vis.join() === "map,train,me,team";
+        if (r === "teamcoach") return vis.join() === "coach-home,coach-schedule,coach-members,coach-me,team";
         if (r === "study") { go("train"); const v = [...document.querySelectorAll("nav.tabs button")].filter((x) => !x.hidden).map((x) => x.dataset.v).join(); return v === "coach-home,coach-schedule,coach-members,coach-money,coach-gym" && !document.querySelector(".managebtn"); }
         return vis.join() === "map,train,me"; }, role);
       ok(navOk, `${tag}: the bottom bar shows the right tabs`);
@@ -77,8 +90,13 @@ const XSS = `<img src=x onerror="window.__x=1">`;
         const [tab, sub] = scr.split(":");
         const ms = await p.evaluate(async ([tab, sub]) => { hideSheet(); if (sub === "month") calState("coach").mode = "month"; if (tab === "coach-schedule" && !sub) calState("coach").mode = "week";
           if (tab === "coach-members") COACH.memFilter = "all"; if (tab === "classes") S.ui.bookView = sub || "classes"; if (tab === "coach-money") COACH.moneyView = sub || "month";
-          const t = performance.now(); go(tab); if (tab === "coach-members" && sub === "insights") insightsSheet(); if ((tab === "coach-gym" || tab === "coach-me") && sub) sub === "invite" ? inviteSheet() : gymSec(sub); return performance.now() - t; }, [tab, sub]);
-        await p.waitForTimeout((tab === "coach-members" && sub === "insights") || (tab === "coach-money" && !sub) || ((tab === "coach-gym" || tab === "coach-me") && sub) ? 1100 : 350);
+          if (tab === "me" && sub === "pay") { await loadPay(); } if (tab === "me" && sub === "fam") await loadFam(); if (tab === "classes" && sub === "book") await loadClasses(true);
+          if (tab === "team" && !DASH.data) await dashLoad(); if (tab === "team" && !BETA.data) await betaLoad();
+          const t = performance.now(); go(tab === "classes" && sub === "book" ? "classes" : tab); if (tab === "coach-members" && sub === "insights") insightsSheet();
+          if (tab === "me" && sub === "pay") myPaySheet(); if (tab === "me" && sub === "fam") famPersonSheet(API.fam.people.find((x) => !x.self).id);
+          if (tab === "classes" && sub === "book") bookSheet(API.classes.find((c) => c.kind !== "private" && new Date(c.startsAt) > Date.now()).id);
+          if (tab === "team" && sub) { if (sub === "why") { TEAM.needs = [{ t: "A long reason " + "word ".repeat(30), sub: "Gym " + "x".repeat(60), more: "y ".repeat(200) }]; teamWhy(0); } else teamSheet(sub); } if ((tab === "coach-gym" || tab === "coach-me") && sub) sub === "invite" ? inviteSheet() : gymSec(sub); return performance.now() - t; }, [tab, sub]);
+        await p.waitForTimeout((tab === "team" && !sub) || tab === "me" ? 1300 : (tab === "coach-members" && sub === "insights") || (tab === "coach-money" && !sub) || ((tab === "coach-gym" || tab === "coach-me") && sub) ? 1100 : 350);
         const r = await p.evaluate(() => { const root = document.getElementById(S.ui.sheet ? "sheet" : "app"); return { w: document.documentElement.scrollWidth, vw: innerWidth, len: root.innerText.length, loading: /Loading/.test(root.innerText.slice(0, 400)), x: !!window.__x, raw: /onerror=/.test(root.innerText) ? 1 : 0 }; });
         ok(r.w <= r.vw, `${tag} · ${scr}: nothing wider than the screen (${r.w} > ${r.vw})`);
         ok(r.len > 60 && !r.loading, `${tag} · ${scr}: screen has content (not stuck loading)`);

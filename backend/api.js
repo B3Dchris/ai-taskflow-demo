@@ -421,7 +421,10 @@ function makeApi(pool, { secureCookies, build }) {
     if (u.parent_name || u.parent_id) out.kid = true; // a kid's record, signed in by the parent: Home suggests kids classes first
     // A parent with kids on their login: who they can book for, and who they're booking for now. account: the login itself.
     if (Array.isArray(u.family) && u.family.length > 1 && !isCoach(loginOf(u))) {
-      out.family = u.family.map((f) => ({ id: f.id, name: f.name, inGym: !!f.gymId, ...(String(f.id) === String(u.login_id || u.id) ? { login: true } : {}) }));
+      // here: in the same gym as who the app is for (they can be booked into its classes together). self: the parent's own record.
+      const lg = loginOf(u);
+      out.family = u.family.map((f) => ({ id: f.id, name: f.name, inGym: !!f.gymId, here: !!f.gymId && String(f.gymId) === String(u.gym_id || ""),
+        ...(String(f.id) === String(u.login_id || u.id) ? { login: true, ...(lg.parent_name ? {} : { self: true }) } : {}) }));
     }
     // account: the login itself, when it's a parent's (kids on it, or a kid's record the parent signed up for). Its name is the parent's.
     { const lg = loginOf(u); if (!isCoach(lg) && (out.family || lg.parent_name)) out.account = { name: parentNameOf(lg), email: lg.email }; }
@@ -993,6 +996,13 @@ function makeApi(pool, { secureCookies, build }) {
         if (!b && fee > 0 && !pv.months.has(day.slice(0, 7))) Object.assign(c.myPrice, { accessCents: fee, month: day.slice(0, 7) });
       }
     }
+    // A parent's login: who of the family (at this gym) is booked, waiting or checked in, on each class. One list, no switching.
+    const fids = coach ? [] : (Array.isArray(u.family) ? u.family : []).filter((f) => f.gymId && String(f.gymId) === String(u.gym_id)).map((f) => String(f.id));
+    if (fids.length > 1 && r.rows.length) {
+      const fa = await q("select class_id, user_id, going, waitlisted, attended from attendance where user_id = any($1) and class_id = any($2) and (going or waitlisted or attended)", [fids, r.rows.map((c) => c.id)]);
+      const by = {}; for (const x of fa.rows) (by[x.class_id] = by[x.class_id] || []).push({ id: String(x.user_id), going: !!x.going, waitlisted: !!x.waitlisted, attended: !!x.attended });
+      out.forEach((c) => { c.fam = by[c.id] || []; });
+    }
     const pa = coach ? null : await privateAccess(u);
     res.json({ classes: out, showAttendees: u.show_attendees !== false, ...(pa ? { privateAccess: pa } : {}), ...(coach ? {} : { usual: (await usualOf(u)).map((c) => String(c.id)) }) });
   }));
@@ -1181,10 +1191,21 @@ function makeApi(pool, { secureCookies, build }) {
   }
   // Book or cancel. Runs in a transaction that locks the student (so weekly limits can't be beaten by booking
   // several classes at once) and then the class (so two people can't take the last spot).
+  // who: a parent books (or cancels) for anyone on their login who trains at the same gym, without switching the app to them.
   api.put("/classes/:id/rsvp", wrap(async (req, res) => {
-    const u = needUser(req); if (!u.gym_id) fail(403, "Join a gym first.");
+    let u = needUser(req); if (!u.gym_id) fail(403, "Join a gym first.");
+    const who = req.body && req.body.who !== undefined && req.body.who !== null ? String(req.body.who) : "";
+    if (who && who !== String(u.id)) u = await familyMember(u, who);
     res.json({ ok: true, ...(await rsvp(u, req.params.id, req.body?.going !== false)) });
   }));
+  // Someone on this parent's login, in the same gym as who the app is for, loaded as if they'd signed in (their emails go to the parent).
+  async function familyMember(u, id) {
+    const lg = loginOf(u);
+    if (isCoach(lg) || !familyIds(u).includes(String(id))) fail(404, "That's not someone on your login.");
+    const x = await loadMe(id, lg.id);
+    if (!x || String(x.gym_id || "") !== String(u.gym_id)) fail(400, "They train at another gym.");
+    return x;
+  }
   async function rsvp(u, id, want) {
     const db = await pool.connect(); let promoted = null, out, priv = null;
     try {
@@ -2903,6 +2924,37 @@ h1{font-size:24px;margin:0 0 12px}button{font:inherit;font-weight:700;background
   }));
 
   // ---------- students: what's due, where to pay, send proof ----------
+  // A proof being checked counts for the whole family (one proof for them all, sent from one kid's sheet): it comes off each kid's
+  // own line first, and what's more than that off their brothers' and sisters' lines, in order. checking: some of theirs is being checked.
+  function famPending(kids) {
+    let extra = 0; for (const k of kids) { const was = k.owedCents, c = Math.min(k.owedCents, k.pending); k.owedCents -= c; extra += k.pending - c; k.checking = was > 0 && c > 0; delete k.pending; }
+    for (const k of kids) { const c = Math.min(k.owedCents, extra); if (c > 0) k.checking = true; k.owedCents -= c; extra -= c; }
+    return kids;
+  }
+  // A parent's family at once (Me's family strip): each person on the login, their fees (owed, being checked, paid, or nothing billed)
+  // and their next booked class. Fees and classes only for those at the same gym as who the app is for.
+  api.get("/me/family", wrap(async (req, res) => {
+    const u = needUser(req), lg = loginOf(u), fam = Array.isArray(u.family) ? u.family : [];
+    if (fam.length < 2 || isCoach(lg)) return res.json({ family: null });
+    const here = fam.filter((f) => f.gymId && u.gym_id && String(f.gymId) === String(u.gym_id)).map((f) => String(f.id));
+    const rows = here.length ? (await q("select * from users where id = any($1)", [here])).rows : [], people = [];
+    for (const f of fam) {
+      const id = String(f.id), x = rows.find((r) => String(r.id) === id);
+      const p = { id, name: f.name, here: !!x, login: id === String(lg.id), self: id === String(lg.id) && !lg.parent_name, acting: id === String(u.id) };
+      if (x && x.role === "student") {
+        const fs = id === String(u.id) ? await feesOf(u, u) : await feesOf(u, x, u);
+        Object.assign(p, { belt: x.belt, stripes: x.stripes, plan: fs.plan ? fs.plan.name : null, owedCents: fs.bal.owedCents, pending: fs.led.pendingCents || 0, months: fs.bal.months.map((o) => o.month), billed: !!(fs.d.dueCents || fs.bal.owedCents) });
+      }
+      people.push(p);
+    }
+    const fee = people.filter((p) => p.owedCents !== undefined); famPending(fee);
+    for (const p of fee) p.fee = p.owedCents > 0 ? "owed" : p.checking ? "checking" : p.billed ? "paid" : "none";
+    const ids = people.filter((p) => p.here).map((p) => p.id);
+    const nx = ids.length ? (await q(`select a.user_id, c.id, c.title, c.starts_at, a.waitlisted from attendance a join classes c on c.id=a.class_id
+      where a.user_id = any($1) and (a.going or a.waitlisted) and c.starts_at + c.duration_min * interval '1 minute' > now() order by c.starts_at, c.id`, [ids])).rows : [];
+    for (const p of people) { const c = nx.find((r) => String(r.user_id) === p.id); if (c) p.next = { id: String(c.id), title: c.title, startsAt: c.starts_at, waitlisted: !!c.waitlisted }; delete p.billed; }
+    res.json({ family: { people, totalCents: fee.reduce((a, p) => a + p.owedCents, 0), currency: u.currency || "ZAR" } });
+  }));
   api.get("/me/pay", wrap(async (req, res) => {
     const u = needUser(req); if (!u.gym_id || u.role !== "student") return res.json({ pay: null });
     const g = (await q("select pay, payfast, paystack from gyms where id=$1", [u.gym_id])).rows[0];
@@ -2927,9 +2979,7 @@ h1{font-size:24px;margin:0 0 12px}button{font:inherit;font-weight:700;background
         kids.push({ id: String(x.id), name: x.name, me: String(x.id) === String(u.id), owedCents: f.bal.owedCents, pending: f.led.pendingCents, months: f.bal.months.map((o) => o.month), reference: await payRef(x.id) }); }
       // A proof being checked counts for the whole family (one proof for them all, sent from one kid's sheet): it comes off each kid's
       // own line first, and what's more than that off their brothers' and sisters' lines, in order.
-      let extra = 0; for (const k of kids) { const c = Math.min(k.owedCents, k.pending); k.owedCents -= c; extra += k.pending - c; delete k.pending; }
-      for (const k of kids) { const c = Math.min(k.owedCents, extra); k.owedCents -= c; extra -= c; }
-      family = { totalCents: kids.reduce((a, k) => a + k.owedCents, 0), kids }; }
+      family = { totalCents: 0, kids: famPending(kids) }; family.totalCents = family.kids.reduce((a, k) => a + k.owedCents, 0); }
     // The fees card's dots: the last four months up to this one, each paid, due, checking (a proof is being checked), processing
     // (a card payment Paystack hasn't confirmed yet) or none (nothing billed: before they started, paused, on trial). What's being
     // checked or processed covers the oldest months still owed first, like it's counted when it's confirmed.

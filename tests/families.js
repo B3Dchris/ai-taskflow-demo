@@ -78,6 +78,29 @@ const mAdd = (m, n) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + n,
     r = await other("POST", "/me/as", { id: sipho }); ok(r.s === 404, "nor for another parent's kid");
     const mom2 = client(base); r = await mom2("POST", "/auth/login", { email: "thandi@fam.test", password: "thandipass1" });
     ok(r.j.me.id === lerato && r.j.me.family.length === 2, "another phone starts on the login itself, with the same kids");
+    // ---- 2b. The family at once (Phase 3): booking for a kid doesn't switch the app; one list of who's booked; Me's family strip.
+    await mom("POST", "/me/as", { id: lerato });
+    r = await mom("GET", "/me"); ok(r.j.me.family.every((f) => f.here) && r.j.me.family.filter((f) => f.login).length === 1 && !r.j.me.family.some((f) => f.self), "each family member says they're at this gym; the login here is Lerato's own record (the parent has none), so nobody is 'self'");
+    const cls2 = (await hc("POST", "/classes", { title: "Kids No-Gi", startsAt: new Date(Date.now() + 3 * DAY).toISOString(), durationMin: 60, capacity: 1 })).j.class.id;
+    r = await mom("PUT", `/classes/${cls2}/rsvp`, { going: true, who: sipho }); ok(r.s === 200 && r.j.going, "the parent books Sipho with who=, while the app is on Lerato");
+    r = await mom("GET", "/me"); ok(r.j.me.id === lerato, "and the app is still on Lerato (no switch)");
+    r = await hc("GET", `/coach/classes/${cls2}`); ok(r.j.attendees.length === 1 && r.j.attendees[0].id === sipho, "the booking is Sipho's");
+    r = await mom("PUT", `/classes/${cls2}/rsvp`, { going: true, who: lerato }); ok(r.s === 200 && r.j.waitlisted && r.j.position === 1, "Lerato too: the class is full, so she's on the waitlist (the normal rules apply to each kid)");
+    r = await mom("GET", "/classes"); let fc = r.j.classes.find((c) => c.id === cls2);
+    ok(fc && fc.fam.length === 2 && fc.fam.find((x) => x.id === sipho).going && fc.fam.find((x) => x.id === lerato).waitlisted && !fc.myGoing && fc.myWaitlisted, "the class list shows the family's bookings together: " + JSON.stringify(fc && fc.fam));
+    ok(r.j.classes.find((c) => c.id === cls).fam.some((x) => x.id === sipho && x.going), "including Sipho's earlier booking");
+    r = await mom("PUT", `/classes/${cls2}/rsvp`, { going: false, who: sipho }); ok(r.s === 200 && !r.j.going, "cancelling Sipho with who= works");
+    r = await mom("GET", "/classes"); fc = r.j.classes.find((c) => c.id === cls2); ok(!fc.fam.some((x) => x.id === sipho) && fc.fam.find((x) => x.id === lerato).going, "and Lerato moves up from the waitlist: " + JSON.stringify(fc.fam));
+    r = await mom("PUT", `/classes/${cls2}/rsvp`, { going: true, who: String(Number(sipho) + 1000) }); ok(r.s === 404, "who= can't be someone who isn't on the login");
+    r = await other("PUT", `/classes/${cls2}/rsvp`, { going: true, who: sipho }); ok(r.s === 404, "nor another parent's kid");
+    r = await hc("PUT", `/classes/${cls2}/rsvp`, { going: true, who: sipho }); ok(r.s === 404, "nor for a coach");
+    r = await other("GET", "/classes"); ok(!r.j.classes.some((c) => c.fam), "a member with no family gets no family list");
+    r = await mom("GET", "/me/family"); const fam0 = r.j.family;
+    ok(fam0 && fam0.people.length === 2 && fam0.people.every((p) => p.here && ["owed", "checking", "paid", "none"].includes(p.fee)) && fam0.currency === "ZAR", "GET /me/family: each person at the gym with a fee status: " + JSON.stringify(fam0));
+    ok(fam0.people.find((p) => p.id === lerato).next && fam0.people.find((p) => p.id === lerato).next.id === cls2 && fam0.people.find((p) => p.id === sipho).next.id === cls, "and each one's next booked class");
+    ok(fam0.people.find((p) => p.id === lerato).acting && !fam0.people.find((p) => p.id === sipho).acting, "and whose map the app shows");
+    r = await other("GET", "/me/family"); ok(r.s === 200 && r.j.family === null, "no family: nothing");
+    r = await hc("GET", "/me/family"); ok(r.s === 200 && r.j.family === null, "a coach: nothing");
 
     // ---- 3. A kid's invite link opened while signed in adds that kid with one tap (and books for them).
     const kabelo = await addKid("Kabelo Dlamini", "082 999 0000");

@@ -230,43 +230,80 @@ function kidsAsk(a){const me=a.id&&!a.kid,cl=!me&&a.claim,k0=first(a.kids[0].nam
     ${me?box("self",a.id,true,!!a.claim,`I'm <b>${esc(a.name)}</b>, and I train here too`):""}
     <p>${cl?`Your coach also has these kids with your number. Which of them train here?`:me?"Your coach also has these kids with your number. Which of them are yours?":"Your coach has these kids with your number. Tick the ones that are yours."}</p>
     <div class="stack" style="gap:8px">${a.kids.map(k=>box("kid",k.id,true,cl&&k.id===a.claim,`<b>${esc(k.name)}</b>`)).join("")}</div>
-    <p class="small muted">They all go on this one login. You book, pay and keep a journal for each of them, and switch with Booking for at the top.</p></form>`,false,
+    <p class="small muted">They all go on this one login: book and pay for everyone in one place.</p></form>`,false,
    {act:`<button class="btn grow" data-a="authkids" data-v="none">${cl?`Just ${esc(k0)}`:me&&a.claim?"Just me":"None of them"}</button><button class="btn primary grow" data-a="authkids" data-v="go">Continue</button>`})}
 async function authKids(v){const b=S.ui.regBody,f=document.getElementById("kidsform");if(!b||!f)return authSheet();
   const kids=v==="none"?[]:[...f.querySelectorAll("[name=kid]:checked")].map(x=>x.value),self=f.querySelector("[name=self]"),body={...b,kids};
   if(self)body.link=v!=="none"&&self.checked?self.value:"no";
   document.querySelectorAll("#sheetbar button").forEach(x=>x.disabled=true);
   try{const j=await api("POST","/auth/register",body);S.ui.regBody=null;S.ui.claim=null;jfTrack("sign_up",{method:"email",role:j.me.role,with_gym:!!j.me.gym});await signedIn(j.me,{adopt:true});
-    if(kids.length>1||(kids.length&&self))toast(`Signed in. ${kids.length+(self&&self.checked?1:0)} on your login: switch with Booking for at the top.`)}
+    if(kids.length>1||(kids.length&&self))toast(`Signed in. ${kids.length+(self&&self.checked?1:0)} on your login: see them all under Me.`)}
   catch(e){toast(e.message);document.querySelectorAll("#sheetbar button").forEach(x=>x.disabled=false)}}
 /* ----- families: one parent login, several kids ----- */
 const namesTxt=ns=>{const f=ns.map(first);return f.length>1?f.slice(0,-1).join(", ")+" and "+f[f.length-1]:f[0]||""};
-// "Booking for: Lerato ▾" at the top of every screen when there are kids on the login. Bookings, privates, packs, fees and the journal
-// are each kid's own; the app is for one of them at a time, on this phone, until they switch.
-const famBar=()=>{const f=API.me&&API.me.family;if(!f||isCoach())return "";
-  return `<div class="forwho"><button class="chip" data-a="famopen" aria-label="Booking for ${esc(API.me.name)}. Switch">Booking for: <b>${esc(first(API.me.name))}</b> <span aria-hidden="true">▾</span></button></div>`};
-function famSheet(){const f=(API.me&&API.me.family)||[];S.ui.sheet={k:"family"};S.ui.stack=[];
-  openSheet(`${sheetHead("Booking for")}<div class="stack-lg"><h1>Who's this for?</h1>
-    <div class="list">${f.map(x=>`<button class="trow" data-a="famswitch" data-v="${esc(x.id)}" aria-pressed="${x.id===API.me.id}" style="grid-template-columns:minmax(0,1fr) auto"><span><span class="nm">${esc(x.name)}</span><span class="meta">${x.login?"<span>Your login</span>":""}${x.inGym?"":"<span>Not in a gym</span>"}</span></span>${x.id===API.me.id?`<span class="pill ok">Now</span>`:""}</button>`).join("")}</div>
-    ${kidForm()}</div>`)}
-const kidForm=()=>API.me&&API.me.gym&&!isCoach()?`<form id="kidform" class="stack" style="gap:6px" novalidate><label class="f">Add a kid who trains at ${esc(API.me.gym.name)}<span class="row" style="flex-wrap:nowrap"><input id="k-name" name="kid" autocomplete="off" placeholder="Their name" style="flex:1"><button class="btn" type="submit">Add</button></span></label><span class="small muted">They go on this login. If your coach already has them, they're linked, not added twice.</span></form>`:"";
+/* A parent's login: the whole family at once. Me starts with a strip (the parent and each kid: fees dot and next class), the class
+   list has "who's coming?" toggles, and one Pay covers everyone. Nobody switches the app to a kid to book or pay. Whose map and
+   journal show is the one thing that's still per person (their own training): picked from that person's page. */
+const isFam=()=>!!(API.me&&API.me.family&&API.me.family.length>1&&!isCoach());
+// Who can be booked into this gym's classes together: the parent (if they train here) first, then the kids.
+const famHere=()=>isFam()?API.me.family.filter(x=>x.here).sort((a,b)=>(b.self?1:0)-(a.self?1:0)):[];
+const famName=x=>x.self?"You":first(x.name);
+async function loadFam(){if(!isFam())return;try{API.fam=(await api("GET","/me/family")).family}catch(e){}}
+const FEEL={owed:"owes",checking:"payment being checked",paid:"paid up"};
+const famPeople=()=>{const f=API.fam,ppl=f?f.people:API.me.family.map(x=>({...x}));const out=ppl.slice().sort((a,b)=>(b.self?1:0)-(a.self?1:0));
+  // The login is a kid's own record (the parent signed up for them): the parent still gets a "You" of their own, first.
+  if(!out.some(x=>x.self))out.unshift({id:"you",name:(API.me.account||{}).name||"You",self:true,parentOnly:true});return out};
+const dayHM=iso=>`${dayKey(iso)===todayK()?"Today":new Date(iso).toLocaleDateString("en-ZA",{weekday:"short"})} ${fmtHM(iso)}`;
+function famStrip(){if(!isFam())return "";
+  if(API.fam===undefined){API.fam=null;loadFam().then(()=>{if(S.ui.tab==="me"&&!S.ui.sheet)render()})}
+  const f=API.fam,cur=f?f.currency:(API.me.gym||{}).currency,ppl=famPeople();
+  const av=x=>`<button class="famp" data-a="famperson" data-v="${esc(x.id)}" aria-label="${esc(x.self?"You":x.name)}${x.fee&&FEEL[x.fee]?`, ${FEEL[x.fee]}`:""}${x.next?`, next class ${esc(x.next.title)} ${esc(dayHM(x.next.startsAt))}`:""}">
+    <span class="famav${x.self?" you":""}">${esc(initials(x.name))}${x.fee&&x.fee!=="none"?`<i class="fdot ${x.fee}" aria-hidden="true"></i>`:""}</span><b>${esc(famName(x))}</b><small>${x.next?esc(dayHM(x.next.startsAt)):x.self&&!x.here?"":"—"}</small></button>`;
+  // Next classes, one line a class with who's going ("Kids BJJ · Lwazi, Ayanda").
+  const by={};ppl.forEach(x=>{if(x.next){(by[x.next.id]=by[x.next.id]||{c:x.next,who:[]}).who.push(famName(x))}});
+  const nx=Object.values(by).sort((a,b)=>String(a.c.startsAt).localeCompare(String(b.c.startsAt)));
+  const owe=f?f.people.filter(x=>x.fee==="owed"):[];
+  return `<section class="stack famsec" id="famstrip" aria-label="Your family"><h2 class="label">Your family</h2>
+    <div class="famstrip">${ppl.map(av).join("")}<button class="famp" data-a="famadd" aria-label="Add a kid"><span class="famav add" aria-hidden="true">+</span><b>Add</b><small>&nbsp;</small></button></div>
+    ${f&&f.totalCents>0?`<button class="famfee" data-a="mypay" id="famfee"><span><b class="mono">${money(f.totalCents,cur)} due</b><span class="small muted">${owe.map(x=>`${esc(famName(x))} · ${esc(monthsTxt(x.months||[]))}`).join(" · ")}</span></span><span class="btn primary sm" aria-hidden="true">Pay</span></button>`:""}
+    ${nx.length?`<div class="list famnext">${nx.map(n=>`<button class="famrow" data-a="bookopen" data-v="${esc(n.c.id)}"><b>${esc(n.c.title)}</b><span class="small muted"> · ${esc(n.who.join(", "))}</span><span class="mono small">${esc(dayHM(n.c.startsAt))}</span></button>`).join("")}</div>`:""}</section>`}
+// One person's page, inside the parent's account: fees, next class, book, and (their own training) their map and journal.
+function famPersonSheet(id){const x=famPeople().find(p=>p.id===id);if(!x)return;S.ui.sheet={k:"famperson",id};S.ui.stack=[];
+  const cur=API.fam?API.fam.currency:(API.me.gym||{}).currency,gym=gymName(),acting=API.me.id===x.id;
+  const fee=x.fee==="owed"?`<div class="row between" style="flex-wrap:nowrap"><span><b class="mono">${money(x.owedCents,cur)} due</b><br><span class="small muted">${esc(monthsTxt(x.months||[]))}</span></span><button class="btn primary sm" data-a="mypay">Pay</button></div>`
+    :x.fee==="checking"?`<p><span class="pill">Payment being checked</span></p>`:x.fee==="paid"?`<p><span class="pill ok">Paid up</span></p>`:"";
+  const nx=x.next?`<button class="famrow" data-a="bookopen" data-v="${esc(x.next.id)}"><b>${esc(x.next.title)}</b><span class="small muted">${x.next.waitlisted?" · waiting list":""}</span><span class="mono small">${esc(dayHM(x.next.startsAt))}</span></button>`
+    :x.here?`<p class="small muted">No class booked.</p>`:"";
+  openSheet(`${sheetHead(x.self?"You":"Your family")}<div class="stack-lg"><div class="row" style="flex-wrap:nowrap;gap:14px"><span class="famav big${x.self?" you":""}" aria-hidden="true">${esc(initials(x.name))}</span>
+      <div style="min-width:0"><h1 style="overflow-wrap:anywhere">${esc(x.name)}</h1><p class="small muted" style="margin:0">${x.belt?beltChip(x.belt,x.stripes)+" ":""}${x.plan?esc(x.plan):""}</p></div></div>
+    ${fee}${x.here?`<section class="stack"><h2 class="label">Next class</h2>${x.next?`<div class="list famnext">${nx}</div>`:nx}</section>`:""}
+    ${x.self&&!x.here&&!x.parentOnly&&API.me.gym?`<p class="small">You don't train at ${esc(gym)} yourself. <button class="linkbtn small" data-a="traintoo">I train too</button></p>`:""}
+    ${x.self&&x.parentOnly||x.self&&!x.here?`${kidForm()}`:""}
+    ${x.id!=="you"&&!acting?`<button class="linkbtn small" data-a="famswitch" data-v="${esc(x.id)}" style="justify-self:start">${x.self?"Show my map and journal":`Show ${esc(first(x.name))}'s map and journal`}</button>`:x.id!=="you"?`<p class="small muted">${x.self?"Your":esc(first(x.name))+"'s"} map and journal are showing.</p>`:""}</div>`,false,
+    x.here?{act:`<button class="btn primary grow" data-a="famclasses">Book a class</button>`}:undefined)}
+function famAddSheet(){S.ui.sheet={k:"famadd"};S.ui.stack=[];openSheet(`${sheetHead("Your family")}<div class="stack-lg"><h1>Add a kid</h1>${kidForm()}</div>`)}
+const kidForm=()=>API.me&&API.me.gym&&!isCoach()?`<form id="kidform" class="stack" style="gap:6px" novalidate><label class="f">Add a kid who trains at ${esc(API.me.gym.name)}<span class="row" style="flex-wrap:nowrap"><input id="k-name" name="kid" autocomplete="off" placeholder="Their name" style="flex:1"><button class="btn" type="submit">Add</button></span></label>${learnMore("They go on your login.","If your coach already has them, they're linked, not added twice.")}</form>`:"";
 // Before the app switches to someone else, what's saved on this phone goes to the account it belongs to.
 async function sendFirst(){if(apTimer||apDirty){clearTimeout(apTimer);apTimer=null;try{await api("PUT","/progress",{data:clone(S.progress)});apDirty=false}catch(e){toast("No signal right now. Try again when you're back online.");return false}}
   await flushLogs();if(pendingLogs().size){toast("Your journal isn't sent yet. Try again when you have signal.");return false}return true}
-async function switched(me){API.me=me;API.classes=null;API.comps=null;API.mem=undefined;API.pay=undefined;API.notices=undefined;API.usual=[];GYM.data=null;hideSheet();await startSync();render()}
+async function switched(me){API.me=me;API.classes=null;API.comps=null;API.mem=undefined;API.pay=undefined;API.notices=undefined;API.fam=undefined;API.usual=[];GYM.data=null;hideSheet();await startSync();render()}
+// Whose map and journal this phone shows (a family's own training is each person's own). Booking and paying never need it.
 async function famSwitch(id){if(!API.me||id===API.me.id)return hideSheet();if(!(await sendFirst()))return;
-  try{const j=await api("POST","/me/as",{id});await switched(j.me);toast(`Booking for ${first(j.me.name)}.`)}catch(e){toast(e.message)}}
+  try{const j=await api("POST","/me/as",{id});await switched(j.me);toast(`${API.me.family&&API.me.family.find(x=>x.id===id&&x.self)?"Your":first(j.me.name)+"'s"} map and journal.`)}catch(e){toast(e.message)}}
+// Adding a kid keeps the app on who it was on (the server moves the session to the new kid: moved back here), unless the parent
+// doesn't train (they come off the members list, and the app shows the kid's).
+async function keepOn(was,j){if(!j.parentOnly&&was&&j.me.id!==was&&(j.me.family||[]).some(x=>x.id===was&&x.inGym)){try{return (await api("POST","/me/as",{id:was})).me}catch(e){}}return j.me}
 async function addKid(f){const n=f.querySelector("[name=kid]").value.trim();if(!n)return toast("Type your kid's name.");if(!(await sendFirst()))return;
-  try{const j=await api("POST","/me/kids",{name:n},formKey(f));await switched(j.me);API.askPlan=true;loadMembership();
+  try{const was=API.me.id,j=await api("POST","/me/kids",{name:n},formKey(f));await switched(await keepOn(was,j));API.askPlan=true;loadMembership();
     if(j.parentOnly)toast(`${first(j.kid.name)} is on your login. You're off the members list yourself, since you don't train.`,{label:"I train too",fn:trainToo});
-    else toast(`${first(j.kid.name)} is on your login. You're booking for them now.`)}catch(e){toast(e.message)}}
-async function trainToo(){try{const j=await api("POST","/me/train",{});API.me=j.me;render();toast(`You're on ${j.me.gym?j.me.gym.name:"the gym"}'s members list too.`)}catch(e){toast(e.message)}}
+    else toast(`${first(j.kid.name)} is on your login.`)}catch(e){toast(e.message)}}
+async function trainToo(){try{const j=await api("POST","/me/train",{});API.me=j.me;API.fam=undefined;hideSheet();render();toast(`You're on ${j.me.gym?j.me.gym.name:"the gym"}'s members list too.`)}catch(e){toast(e.message)}}
 // A kid's invite link opened while signed in.
 function kidAddSheet(kid,gym){S.ui.sheet={k:"join"};S.ui.stack=[];
   openSheet(`${sheetHead("Add your kid")}<div class="stack-lg"><h1>Add ${esc(first(kid))} to your login?</h1><p>This is ${esc(kid)}'s invite link for <b>${esc(gym)}</b>. Add them and you can book, pay and keep a journal for them here, without another email.</p></div>`,false,
    {act:`<button class="btn grow" data-a="close">Not now</button><button class="btn primary grow" data-a="kidclaim">Add ${esc(first(kid))}</button>`})}
 async function kidClaim(btn){if(btn)btn.disabled=true;if(!(await sendFirst())){if(btn)btn.disabled=false;return}
-  try{const j=await api("POST","/me/kids",{claim:S.ui.claim});S.ui.claim=null;await switched(j.me);toast(`${first(j.kid.name)} is on your login. You're booking for them now.`)}catch(e){toast(e.message);if(btn)btn.disabled=false}}
+  try{const was=API.me.id,j=await api("POST","/me/kids",{claim:S.ui.claim});S.ui.claim=null;await switched(await keepOn(was,j));toast(`${first(j.kid.name)} is on your login.`)}catch(e){toast(e.message);if(btn)btn.disabled=false}}
 async function authLink(v){const b=S.ui.regBody;if(!b)return authSheet();document.querySelectorAll('#sheetbar button').forEach(x=>x.disabled=true);
   try{const j=await api("POST","/auth/register",{...b,link:v});S.ui.regBody=null;jfTrack("sign_up",{method:"email",role:j.me.role,with_gym:!!j.me.gym});await signedIn(j.me,{adopt:true})}
   catch(e){toast(e.message);document.querySelectorAll('#sheetbar button').forEach(x=>x.disabled=false)}}
@@ -289,12 +326,11 @@ function accountSection(){
   return `<section class="panel"><h2 class="label">Your account</h2><div><b>${esc(ac.name)}</b><br><span class="small muted">${esc(ac.email||"")}</span></div>${verifyLine()}
     <form id="phoneform" class="row" style="flex-wrap:nowrap"><input id="a-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="WhatsApp number (optional)" value="${esc(API.me.phone||"")}" aria-label="WhatsApp number" style="flex:1"><button class="btn" type="submit">Save</button></form>
     <p class="small muted" style="margin-top:-6px">${API.me.role==="coach"?"Shown to nobody; used for your own WhatsApp links.":"So your coach can WhatsApp you. Only coaches see it."}</p>
-    ${fam?`<div class="stack" style="gap:6px"><h3 class="label">On this login</h3>${fam.map(x=>`<div class="row between" style="flex-wrap:nowrap"><span>${esc(x.name)}${x.login?` <span class="small muted">(login)</span>`:""}</span>${x.id===API.me.id?`<span class="pill ok">Booking for</span>`:`<button class="linkbtn small" data-a="famswitch" data-v="${esc(x.id)}">Book for ${esc(first(x.name))}</button>`}</div>`).join("")}${kidForm()}</div>`
-      :g&&API.me.role!=="coach"?`<details class="more"><summary>Add your kids</summary><div style="padding-top:8px">${kidForm()}</div></details>`:""}
+    ${fam?"":g&&API.me.role!=="coach"?`<details class="more"><summary>Add your kids</summary><div style="padding-top:8px">${kidForm()}</div></details>`:""}
     ${g?`<p class="small">${API.me.role==="coach"?"Coach at":fam?`${esc(first(API.me.name))} trains at`:"Training at"} <b>${esc(g.name)}</b>${API.me.role==="coach"?"":` · <button type="button" class="linkbtn small" data-a="leavegym">Leave gym</button>`}</p>`:`<form id="joinform" class="row" style="flex-wrap:nowrap"><input id="j-code" name="code" placeholder="Gym code from your coach" value="${esc(S.ui.joinCode||"")}" autocapitalize="characters" style="flex:1"><button class="btn" type="submit">Join gym</button></form>`}
     <div class="row"><button class="btn" data-a="signout">Sign out</button>${S.ui.delOpen?"":`<button class="btn danger" data-a="delacct">Delete account</button>`}</div>
     <button type="button" class="linkbtn small" data-a="signoutall" style="justify-self:start">Sign out on all your other devices</button>
-    ${S.ui.delOpen?`<form id="delform" class="stack"><p class="small">${API.me.stays?`This permanently deletes your login and the progress and training logs kept on it. ${esc(namesTxt(API.me.stays))} ${API.me.stays.length>1?"stay members":"stays a member"} of the gym, with their classes and payments, and your coach sees them as not on the app.`:"This permanently deletes your account, progress, training log and attendance from the server."} Type your password to confirm.</p><input id="d-pass" name="password" type="password" autocomplete="current-password" placeholder="Password"><div class="row"><button class="btn danger" type="submit">Delete everything</button><button class="btn" type="button" data-a="delcancel">Keep my account</button></div></form>`:""}</section>${dashPanel()}${outPanel()}`;
+    ${S.ui.delOpen?`<form id="delform" class="stack"><p class="small">${API.me.stays?`This permanently deletes your login and the progress and training logs kept on it. ${esc(namesTxt(API.me.stays))} ${API.me.stays.length>1?"stay members":"stays a member"} of the gym, with their classes and payments, and your coach sees them as not on the app.`:"This permanently deletes your account, progress, training log and attendance from the server."} Type your password to confirm.</p><input id="d-pass" name="password" type="password" autocomplete="current-password" placeholder="Password"><div class="row"><button class="btn danger" type="submit">Delete everything</button><button class="btn" type="button" data-a="delcancel">Keep my account</button></div></form>`:""}</section>`;
 }
 
 /* ----- next class (students and coaches) ----- */
@@ -308,7 +344,9 @@ function mapStrip(){if(inClaude()||!API.me||!API.me.gym||isCoach())return "";
   if(API.pay===undefined){API.pay=null;loadPay().then(()=>{if(S.ui.tab==="map"&&!S.ui.sheet)render()})}
   const out=[],up=(API.classes||[]).filter(c=>clsEnd(c)>Date.now()&&(c.kind!=="private"||c.myGoing));
   // An adult isn't offered the kids class (and a kid isn't offered the adults' one) when there's one that fits.
-  const c=up.find(x=>x.myGoing||x.myWaitlisted)||up.find(x=>x.kind!=="private"&&kidsClass(x)===!!API.me.kid)||up.find(x=>x.kind!=="private")||up[0];
+  const fc=famToggles({kind:"class"})&&up.find(x=>x.kind!=="private"&&famNames(x).length);
+  if(fc){const nm=famNames(fc).join(", ");out.push(`<button class="schip scls ok" data-a="bookopen" data-v="${fc.id}" aria-label="Next class: ${esc(fc.title)}, ${esc(fmtWhen(fc.startsAt))}. Booked: ${esc(nm)}"><span class="sct">${esc(dayHM(fc.startsAt))} ${esc(fc.title)}</span><b>· ${esc(nm)}</b></button>`)}
+  const c=fc?null:up.find(x=>x.myGoing||x.myWaitlisted)||up.find(x=>x.kind!=="private"&&kidsClass(x)===!!API.me.kid)||up.find(x=>x.kind!=="private")||up[0];
   if(c){const day=dayKey(c.startsAt)===todayK()?"Today":new Date(c.startsAt).toLocaleDateString("en-ZA",{weekday:"short"}),st=c.myGoing?"Booked":c.myWaitlisted?"Waiting list":"Book";
     out.push(`<button class="schip scls${c.myGoing?" ok":""}" data-a="bookopen" data-v="${c.id}" aria-label="Next class: ${esc(c.title)}, ${esc(fmtWhen(c.startsAt))}. ${c.myGoing?"You're booked":c.myWaitlisted?"You're on the waiting list":"Tap to book"}"><span class="sct">${esc(day)} ${esc(fmtHM(c.startsAt))} ${esc(c.title)}</span><b>· ${st}</b></button>`)}
   const p=API.pay;
@@ -548,8 +586,8 @@ function coachToday(){
     <section class="stack"><h2 class="label">Needs you</h2>${!COACH.roster?`<p class="small muted">Loading…</p>`:needs.length?needs.join(""):`<p class="small muted">All clear. Nothing needs you.</p>`}</section>
     <section class="stack"><h2 class="label">This week</h2><div class="stats"><div class="stat"><b>${week.filter(c=>c.kind!=="private").length}</b><span>Classes</span></div><div class="stat"><b>${booked}</b><span>Bookings</span></div><div class="stat"><b>${COACH.roster?ppl.filter(p=>p.active).length:"…"}</b><span>Students</span></div></div></section>
     <section class="stack"><h2 class="label">Quick actions</h2><div class="quick">
-      <button class="btn primary" data-a="classnew">+ Add a class</button>${isHead()?`<button class="btn" data-a="paynew">Record a payment</button>`:""}
-      ${/data-a="invite"/.test(setupCard())?"":`<button class="btn" data-a="invite">Invite members</button>`}${waBtn(WA_T.week(),"Send this week's classes",{kind:"week"})}</div></section>`; // Invite once: in Getting started while nobody has joined
+      ${isHead()?`<button class="btn" data-a="paynew">Record a payment</button>`:""}
+      ${/data-a="invite"/.test(setupCard())?"":`<button class="btn" data-a="invite">Invite members</button>`}${waBtn(WA_T.week(),"Send this week's classes",{kind:"week"})}</div></section>`; // Invite once: in Getting started while nobody has joined. One Add per screen: a class is added with the day's + Add above.
 }
 const students=()=>(COACH.roster?.people||[]).filter(p=>p.role==="student");
 // Finding someone: by name or parent's name, accents or not ("Ane" finds Ané-Marié), or by a few digits of their phone ("082 001").
@@ -1137,14 +1175,14 @@ function myPaySheet(keep){const p=API.pay;if(!p)return;const b=p.bank||{},cur=p.
   const plan=p.term&&p.term.renews?`${esc(p.term.name)} · renews ${esc(fullDate(p.term.renews))}`:trialFree?`Free trial${p.trialEnds?` to ${esc(fullDate(p.trialEnds))}`:""}`
     :p.pause&&p.pause.idle&&!p.dueCents?"On hold while you're away. Book a class to come back.":p.pause&&!p.dueCents?`Paused${p.pause.until?` to end of ${esc(longMon(p.pause.until))}`:""}`
     :p.billFrom&&!p.dueCents?`Starts in ${esc(longMon(p.billFrom))}`:nx?`${p.plan?esc(p.plan.name)+" · ":""}next ${money(nx.cents,cur)} on ${dd} ${esc(shortMon(nx.month))}`:"";
-  const status=`${upToDate&&plan?`<p class="small muted" id="payplan">${plan}</p>`:""}${feeDots(p)}${p.creditCents>0&&upToDate?`<p class="small">${money(p.creditCents,cur)} paid ahead.</p>`:""}${ks.length?"":privLeftLine(p)}
+  const status=`${upToDate&&plan?`<p class="small muted" id="payplan">${plan}</p>`:""}${fam?"":feeDots(p)}${p.creditCents>0&&upToDate?`<p class="small">${money(p.creditCents,cur)} paid ahead.</p>`:""}${ks.length?"":privLeftLine(p)}
 ${autoLine(p)}`;
-  openSheet(`${sheetHead(upToDate?"Pay ahead":"Pay your fees")}<div class="stack-lg">${procLine(p,cur)}
+  openSheet(`${sheetHead(upToDate?"Pay ahead":fam?"Family fees":"Pay your fees")}<div class="stack-lg">${procLine(p,cur)}
     ${upToDate?`<section class="stack" id="paidup"><div class="feeamt"><span class="pill ok">Paid</span><b>You're paid up.</b></div>${status}<p class="small muted">Pay ahead${ks.length?", buy a pack":""} or send a proof below.</p></section>`
-      :`<section class="stack" id="paydue"><div class="feeamt"><b class="mono">${money(amt,cur)}</b><span class="small muted">${pend0(p)?"Being checked by your coach":fam?"Family total":esc(back?monthsTxt(p.owedMonths.map(o=>o.month)):td?p.term.name:longMon(p.month||todayK().slice(0,7)))}</span></div>
+      :`<section class="stack" id="paydue"><div class="feeamt"><b class="mono">${money(amt,cur)}</b><span class="small muted">${fam?"Family total":pend0(p)?"Being checked by your coach":esc(back?monthsTxt(p.owedMonths.map(o=>o.month)):td?p.term.name:longMon(p.month||todayK().slice(0,7)))}</span></div>
       ${!fam&&parts.length>1?`<div class="panel stack" style="gap:4px">${parts.map(x=>Array.isArray(x)?row(esc(x[0]),esc(x[1])):`<span class="small">${esc(x)}</span>`).join("")}</div>`:""}${status}</section>`}
-    ${fam?`<section class="stack" id="payfamily"><div class="panel stack" style="gap:8px">${fam.kids.filter(k=>k.owedCents>0||k.me).map(k=>`<div class="row between" style="flex-wrap:nowrap"><span class="small"><b>${esc(k.name)}</b> · <span class="mono muted">${esc(k.reference)}</span></span><b class="small mono">${money(k.owedCents,cur)}</b></div>`).join("")}
-      <div class="row between"><b class="small">Family total</b><b class="small mono">${money(fam.totalCents,cur)}</b></div></div><p class="small muted">Pay it all at once with any one reference. We split it between your kids.</p></section>`:""}
+    ${fam?`<section class="stack" id="payfamily"><div class="panel stack" style="gap:8px">${fam.kids.filter(k=>k.owedCents>0||k.checking).map(k=>`<div class="row between famline" style="flex-wrap:nowrap"><span class="small"><i class="fdot ${k.owedCents>0?"owed":"checking"}" aria-hidden="true"></i><b>${esc(k.me&&API.me.family&&API.me.family.some(x=>x.id===k.id&&x.self)?"You":first(k.name))}</b> · <span class="muted">${k.owedCents>0?esc(monthsTxt(k.months||[])):"being checked"}</span></span><b class="small mono">${k.owedCents>0?money(k.owedCents,cur):""}</b></div>`).join("")}
+      <div class="row between"><b class="small">Family total</b><b class="small mono">${money(fam.totalCents,cur)}</b></div></div><p class="small muted">One payment covers everyone. We split it between them.</p></section>`:""}
     ${ja&&ja.status?`<section class="stack" id="payjoin"><p class="small"><b>${esc(ja.message)}</b> Once it's active again, you can book privates.</p></section>`
     :ja?`<section class="stack" id="payjoin"><h2 class="label">Join to book privates</h2><p class="small"><b>${esc(ja.message)}</b></p>${ja.plans.length?joinPlans(ja,cur):""}
       <p class="small">${one?`Pay <b>${money(one.priceCents,cur)}</b> for ${esc(one.name)}${left?` plus ${money(left,cur)} due now: <b>${money(amt,cur)}</b>`:""}. The amounts below include it.`
@@ -1532,13 +1570,22 @@ function bookActions(c,big){
   if(c.kind==="private"&&!isCoach()&&API.privAccess)return API.privAccess.status?`<span class="small muted">Membership ${esc(API.privAccess.status)}</span>`:`<span class="small muted">Members only</span>${b("mypay","",null,"How to join","")}`;
   return b("rsvp",c.id,1,c.kind==="private"?"Book this slot":"Book","primary");
 }
+// A family's group class: "who's coming?" toggles, one per person at this gym (kids first on a kids class). One tap books or cancels
+// that person; the app stays the parent's. famOn(c): who of the family is booked or waiting.
+const famOf=c=>(c.fam||[]).filter(x=>x.going||x.waitlisted||x.attended);
+const famNames=c=>{const on=new Set(famOf(c).map(x=>x.id));return famHere().filter(x=>on.has(x.id)).map(famName)};
+const famToggles=c=>famHere().length>1&&c.kind!=="private";
+function famWho(c){const ppl=famHere().slice(),ended=clsEnd(c)<Date.now(),st=id=>(c.fam||[]).find(x=>x.id===id)||{};
+  if(kidsClass(c))ppl.sort((a,b)=>(a.self?1:0)-(b.self?1:0));
+  return `<div class="famwho" role="group" aria-label="Who's coming to ${esc(c.title)}, ${esc(dayLabel(c.startsAt))} ${esc(fmtTime(c.startsAt))}?">${ppl.map(x=>{const t=st(x.id),on=!!(t.going||t.waitlisted||t.attended);
+    return `<button class="whob${t.waitlisted?" wait":""}" data-a="famrsvp" data-v="${esc(c.id)}" data-who="${esc(x.id)}" aria-pressed="${on}"${ended||t.attended?" disabled":""}>${on?`<i aria-hidden="true">✓</i>`:""}${esc(famName(x))}${t.waitlisted?" · waiting":t.attended?" · trained":""}</button>`}).join("")}</div>`}
 function bookCard(c){
   const fill=c.capacity?Math.min(100,Math.round(100*c.going/c.capacity)):null;
   return `<div class="bookcard${c.myGoing?" mine":""}${c.kind==="private"?" priv":""}">
     <button class="bc-main" data-a="bookopen" data-v="${c.id}"><span class="bc-time mono"><span>${timeHTML(c.startsAt)}</span><small>${c.durationMin} min</small></span>
       <span class="bc-body"><b>${esc(c.title)}</b><span class="small muted">${[typeTag(c),c.level,c.coach&&("with "+c.coach)].filter(Boolean).map(esc).join(" · ")}</span>
       <span class="small mono">${esc(spotsTxt(c))}</span>${fill!==null&&c.kind!=="private"?`<span class="cap" aria-hidden="true"><i style="width:${fill}%"></i></span>`:""}${whoLine(c)}</span></button>
-    <div class="bc-act row">${bookActions(c)}</div></div>`}
+    <div class="bc-act row">${famToggles(c)?famWho(c)+(c.myGoing&&canCheckIn(c)&&!c.myAttended?`<button class="btn primary" data-a="checkin" data-v="${c.id}">Check in</button>`:""):bookActions(c)}</div></div>`}
 // One line, then "Learn more" for the detail that matters but needn't be read every time.
 const learnMore=(short,more)=>`<div class="small">${short}${more?` <details class="learn"><summary>Learn more</summary><p class="small muted">${more}</p></details>`:""}</div>`;
 // Classes: on a plan with a weekly limit, one line saying how many are booked this week (the plan and fees are on Home's fees card).
@@ -1576,7 +1623,8 @@ function viewBook(){
     ${noticesCard()}${seg("Show","bookview",[["classes","Classes"],["private",`Privates${openP.length?` (${openP.length})`:""}`],["comps",`Comps${API.comps&&upcomingComps().length?` (${upcomingComps().length})`:""}`]],v)}</section>
     ${v==="comps"?compsList(false):v==="classes"?`${weekLimitLine()}
       ${(API.usual||[]).length?`<div class="stack" style="gap:6px"><button class="btn primary full" data-a="bookusual">Book my usual (${API.usual.length})</button><p class="small muted">Books this week's classes like the ones you did last week.</p></div>`:""}
-      ${mine.length?`<p class="small"><b>You're booked for ${mine.filter(c=>c.myGoing).length} class${mine.filter(c=>c.myGoing).length===1?"":"es"}</b>${mine.some(c=>c.myWaitlisted)?` and waiting for ${mine.filter(c=>c.myWaitlisted).length}`:""}.</p>`:""}
+      ${famToggles({kind:"class"})?(()=>{const fb=cls.filter(c=>famNames(c).length);return fb.length?`<section class="stack" id="fambooked"><h2 class="label">Booked</h2><div class="list famnext">${fb.slice(0,8).map(c=>`<button class="famrow" data-a="bookopen" data-v="${esc(c.id)}"><b>${esc(c.title)}</b><span class="small muted"> · ${esc(famNames(c).join(", "))}</span><span class="mono small">${esc(dayHM(c.startsAt))}</span></button>`).join("")}</div></section>`:""})()
+      :mine.length?`<p class="small"><b>You're booked for ${mine.filter(c=>c.myGoing).length} class${mine.filter(c=>c.myGoing).length===1?"":"es"}</b>${mine.some(c=>c.myWaitlisted)?` and waiting for ${mine.filter(c=>c.myWaitlisted).length}`:""}.</p>`:""}
       ${(()=>{if(!S.ui.bcal){const nx=cls.map(c=>dayKey(c.startsAt)).sort()[0];calState("book");if(nx&&nx>addDays2(weekStart(todayK()),6))S.ui.bcal.anchor=nx}/* nothing left this week (e.g. Sunday night): open on the week of the next class */
         const st=calState("book"),g=byDay(cls),ws=weekStart(st.anchor);
         const shown=st.sel?(g[st.sel]||[]):cls.filter(c=>{const k=dayKey(c.startsAt);return k>=ws&&k<=addDays2(ws,6)});
@@ -1584,7 +1632,7 @@ function viewBook(){
           ${shown.length?groups(shown):`<div class="empty">${cls.length?(st.sel?"No classes that day.":"No classes this week. Try next week."):"No classes on the calendar yet. When your coach adds them, they show up here."}</div>`}`})()}`
     :`${privJoinCard()}${API.pay?privLeftLine(API.pay):""}${mineP.length?`<section class="stack"><h2 class="label">Your private lessons</h2>${mineP.map(bookCard).join("")}</section>`:""}
       ${openP.length?groups(openP):`<div class="empty">No open private lesson slots right now.</div>`}
-      <section class="panel stack"><h2 class="label">Want a different time?</h2><p class="small">Message your coach on WhatsApp. The message is written for you: add the day and time that suit you.</p>
+      <section class="panel stack"><h2 class="label">Want a different time?</h2>${learnMore("Ask your coach on WhatsApp.","The message is written for you: add the day and time that suit you.")}
         ${waBtn(privAskText(openP.concat(mineP)),"Ask for a time on WhatsApp",{phone:API.me.gym.waPhone,kind:"private_ask"})}
         ${API.me.gym.waPhone?"":`<p class="small muted">WhatsApp opens your chats: pick your coach.</p>`}${gymContact({phone:p.phone,email:p.email})}</section>`}
   </div>`}
@@ -1595,20 +1643,23 @@ function bookSheet(id){
     <p class="muted">${esc(fmtWhen(c.startsAt))} · ${c.durationMin} min${c.coach?" · with "+esc(c.coach):""}${typeTag(c)?" · "+esc(typeTag(c)):""}${c.level?" · "+esc(c.level):""}</p>
     <p class="mono small">${esc(spotsTxt(c))}</p>${c.kind==="private"&&c.myPrice&&c.myPrice.accessCents&&!c.myGoing&&!API.privAccess?`<p class="small muted">Your gym charges an access fee of ${money(c.myPrice.accessCents,(API.me.gym||{}).currency)} in each month you have a private, if you're not on a membership.</p>`:""}</div>
     ${pl&&(pl.focus||(pl.ids||[]).length||pl.notes)?`<section class="stack"><h2 class="label">Coach's plan</h2>${pl.focus?`<p><b>${esc(pl.focus)}</b></p>`:""}${(pl.ids||[]).filter(i=>TM[i]).length?`<div class="list">${pl.ids.filter(i=>TM[i]).map(i=>tRow(TM[i])).join("")}</div>`:""}${pl.notes?`<p class="small">${esc(pl.notes)}</p>`:""}</section>`:""}
+    ${famToggles(c)?`<section class="stack" id="famcoming"><h2 class="label">Who's coming?</h2>${famWho(c)}</section>`:""}
     ${c.kind!=="private"?`<section class="stack"><h2 class="label">Who's booked${c.capacity?` (${c.going}/${c.capacity})`:` (${c.going})`}</h2>
       ${a?(a.length?`<div class="list">${a.map(x=>`<div class="attrow"><span><b>${esc(x.me?"You":x.name)}</b></span>${beltChip(x.belt,x.stripes)}</div>`).join("")}</div>`:`<p class="small muted">Nobody yet. Be the first.</p>`):`<p class="small muted">Your gym keeps the list private.</p>`}
       ${c.waiting?`<p class="small muted">${c.waiting} on the waitlist.</p>`:""}</section>`:""}
     ${c.myGoing&&c.kind!=="private"&&!inClaude()?waBtn(`I'm going to ${c.title} at ${gymName()}, ${fmtWhen(c.startsAt)}. Coming? Book here: ${appLink("#classes")}`,"Ask a training partner to come",{kind:"class"}):""}
-  </div>`,false,{act:`<div class="row grow" style="flex-wrap:nowrap;gap:8px;justify-content:flex-end">${bookActions(c,true)}</div>`});
+  </div>`,false,famToggles(c)?undefined:{act:`<div class="row grow" style="flex-wrap:nowrap;gap:8px;justify-content:flex-end">${bookActions(c,true)}</div>`});
 }
-async function doBook(id,going,sure){
+// who: someone on a parent's login (the "who's coming?" toggles), booked without switching the app to them.
+async function doBook(id,going,sure,who){
   // An adult booking a kids class is asked first: it's usually a mis-tap.
-  const k=going&&!sure&&API.me&&!API.me.kid&&!isCoach()&&(API.classes||[]).find(x=>x.id===id);
+  const fm=who&&API.me&&(API.me.family||[]).find(x=>x.id===who),adult=who?!!(fm&&fm.self):API.me&&!API.me.kid,nm=fm&&!fm.self?first(fm.name):"";
+  const k=going&&!sure&&API.me&&adult&&!isCoach()&&(API.classes||[]).find(x=>x.id===id);
   if(k&&k.kind!=="private"&&kidsClass(k)){S.ui.sheet={k:"kidsask"};S.ui.stack=[];
     return openSheet(`${sheetHead("Book a class")}<div class="stack-lg"><h1>This is a kids class</h1><p><b>${esc(k.title)}</b> · ${esc(fmtWhen(k.startsAt))}. Book it anyway?</p></div>`,false,
-      {act:`<button class="btn grow" data-a="close">Not now</button><button class="btn primary grow" data-a="rsvpsure" data-v="${esc(id)}">Book anyway</button>`})}
-  try{const r=await api("PUT",`/classes/${id}/rsvp`,{going});jfTrack(going?"book":"cancel_booking",{waitlisted:!!r.waitlisted});
-    toast(going?(r.waitlisted?`It's full, so you're on the waitlist at #${r.position}. We'll email you if a spot opens.`:"Booked. See you on the mat."):"Cancelled.");
+      {act:`<button class="btn grow" data-a="close">Not now</button><button class="btn primary grow" data-a="rsvpsure" data-v="${esc(id)}"${who?` data-who="${esc(who)}"`:""}>Book anyway</button>`})}
+  try{const r=await api("PUT",`/classes/${id}/rsvp`,{going,...(who&&who!==API.me.id?{who}:{})});jfTrack(going?"book":"cancel_booking",{waitlisted:!!r.waitlisted,family:!!who});API.fam=undefined;
+    toast(going?(r.waitlisted?`It's full, so ${nm||"you"}${nm?" is":"'re"} on the waitlist at #${r.position}. We'll email you if a spot opens.`:nm?`${nm} is booked.`:"Booked. See you on the mat."):nm?`${nm}'s booking is cancelled.`:"Cancelled.");
     await loadClasses(true);{const c=going&&!r.waitlisted&&(API.classes||[]).find(x=>x.id===id);if(c&&c.kind==="private")toast(`Booked.${myPriceTxt(c)?` ${myPriceTxt(c)}.`:""} Free to cancel until it starts.`)}API.mem=undefined;await loadMembership();if(API.pay)await loadPay();afterBook(id)}
   catch(e){toast(e.message);
     // The gym may have changed who can book privates since the list loaded: reload it, so the "how to join" card and buttons show.
@@ -2326,18 +2377,17 @@ async function refundGo(id,btn){const c=Math.round(Number((document.getElementBy
   catch(e){toast(e.message);if(btn&&btn.isConnected){btn.disabled=false;btn.textContent="Refund"}if(S.ui.sheet&&S.ui.sheet.k==="refund")S.ui.sheet.key=Date.now().toString(36)+Math.random().toString(36).slice(2,8)}}
 // A failed refund the head coach has dealt with another way: off Home's Needs you and the payment's line.
 async function refundDismiss(v){const [id,rid]=String(v).split(":");try{await api("POST",`/coach/payments/${id}/refunds/${rid}/dismiss`,{});await coachLoad("payments");render();toast("Dismissed.")}catch(e){toast(e.message)}}
-// The JitsFlow team's dashboard: gyms' bank accounts to check in Paystack's dashboard, then Mark verified.
-function dashPayouts(x){if(!x)return "";const list=x.toVerify||[];
-  return `<section class="panel stack" id="dashpayouts"><div class="row between"><h2 class="label">Card payouts to verify · ${nf(list.length)}</h2>${x.test?`<span class="pill">Paystack test mode</span>`:x.on?`<span class="pill ok">Paystack live</span>`:`<span class="pill">Paystack off</span>`}</div>
-    <p class="small muted">Check each one in <a href="${esc(x.dashboard)}" target="_blank" rel="noopener">Paystack › Subaccounts</a> (the code, bank, account number and name), then tap Mark verified. Card payments switch on for the gym and the head coach is emailed.</p>
-    ${list.length?list.map(g=>`<div class="dgym" id="psv-${esc(g.id)}"><div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><b class="dgname">${esc(g.gym)}</b><span class="pill due">${g.verifiedAt||g.createdAt!==g.updatedAt?"Changed":"New"}</span></div>
-      <p class="small"><b>${esc(g.holder)}</b> · ${esc(g.bankName)} •••• ${esc(g.last4)}<br>${esc(g.business)} · ${g.idKind==="id"?"Owner's ID":"Company reg."} •••• ${esc(g.idLast4)}<br>Subaccount <span class="mono">${esc(g.subaccount)}</span>${g.head?` · Head coach ${esc(g.head.name)}${g.head.email?` · <a href="mailto:${esc(g.head.email)}">${esc(g.head.email)}</a>`:""}`:""}</p>
-      <div id="psrev-${esc(g.id)}"></div>
-      <div class="row" style="gap:8px"><button class="btn sm" data-a="psreveal" data-v="${esc(g.id)}">Show full numbers</button><a class="btn sm" href="${esc(x.dashboard)}" target="_blank" rel="noopener">Open Paystack</a><button class="btn sm primary" data-a="psverify" data-v="${esc(g.id)}">Mark verified</button></div></div>`).join("")
-      :`<p class="small muted">Nothing to verify.</p>`}</section>`}
+// A gym's bank account to check in Paystack's dashboard (from Team's Needs you), then Mark verified.
+function psvSheet(id,keep){const x=((DASH.data||{}).system||{}).paystack||{},g=(x.toVerify||[]).find(y=>y.id===id);if(!g){hideSheet();return}S.ui.sheet={k:"psv",id};S.ui.stack=[];
+  openSheet(`${sheetHead("Verify payout")}<div class="stack-lg" id="dashpayouts"><div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><h1 style="overflow-wrap:anywhere">${esc(g.gym)}</h1><span class="pill due">${g.verifiedAt||g.createdAt!==g.updatedAt?"Changed":"New"}</span></div>
+    ${x.test?`<span class="pill" style="justify-self:start">Paystack test mode</span>`:""}
+    <div class="panel stack" style="gap:6px"><p class="small"><b>${esc(g.holder)}</b> · ${esc(g.bankName)} •••• ${esc(g.last4)}<br>${esc(g.business)} · ${g.idKind==="id"?"Owner's ID":"Company reg."} •••• ${esc(g.idLast4)}<br>Subaccount <span class="mono">${esc(g.subaccount)}</span>${g.head?` · Head coach ${esc(g.head.name)}${g.head.email?` · <a href="mailto:${esc(g.head.email)}">${esc(g.head.email)}</a>`:""}`:""}</p>
+      <div id="psrev-${esc(g.id)}"></div><button class="linkbtn small" style="justify-self:start" data-a="psreveal" data-v="${esc(g.id)}">Show full numbers</button></div>
+    ${learnMore(`Check it in <a href="${esc(x.dashboard)}" target="_blank" rel="noopener">Paystack › Subaccounts</a>, then Mark verified.`,"Compare the code, bank, account number and name. Once verified, card payments switch on for the gym and the head coach is emailed.")}</div>`,keep,
+    {act:`<a class="btn grow" href="${esc(x.dashboard)}" target="_blank" rel="noopener">Open Paystack</a><button class="btn primary grow" data-a="psverify" data-v="${esc(g.id)}">Mark verified</button>`})}
 async function psReveal(id){try{const j=await api("POST",`/admin/paystack/gyms/${id}/reveal`,{}),el=document.getElementById("psrev-"+id);
   if(el)el.innerHTML=`<p class="psrev">Account ${esc(j.account)} · ${j.idKind==="id"?"ID":"Reg."} ${esc(j.idNumber)}</p>`}catch(e){toast(e.message)}}
-async function psVerify(id){try{await api("POST",`/admin/paystack/gyms/${id}/verify`,{});toast("Verified. Card payments are on for that gym, and the head coach has been emailed.");await dashLoad()}catch(e){toast(e.message)}}
+async function psVerify(id){try{await api("POST",`/admin/paystack/gyms/${id}/verify`,{});toast("Verified. Card payments are on for that gym, and the head coach has been emailed.");if(S.ui.sheet&&S.ui.sheet.k==="psv")hideSheet();await dashLoad()}catch(e){toast(e.message)}}
 // The gym's own JitsFlow plan.
 function planPanel(){
   if(COACH.bill===undefined){COACH.bill=null;api("GET","/coach/billing").then(j=>{COACH.bill=j.billing;if(S.ui.tab==="coach")render()}).catch(()=>{})}
@@ -2379,8 +2429,6 @@ function cpDone(){const c=S.ui.cpick;if(!c)return;const ppl=[...c.pick].map(i=>c
 /* Paste gym websites; each becomes a private preview of that gym on JitsFlow (/try/<token>) with an email to its owner.
    Tucked into Me (and the coach's Gym tab) for admins only; the server refuses everyone else. */
 const OUT={list:null,cur:null,timer:null,draft:""};
-function outPanel(){if(!API.me||!API.me.admin)return "";
-  return `<section class="panel stack" id="outpanel"><h2 class="label">Outreach · JitsFlow team</h2><p class="small">Show gym owners their own gym on JitsFlow: paste their websites, check the email, send.</p><button class="btn" style="justify-self:start" data-a="outopen">Open Outreach</button></section>`}
 const outPill=p=>{const c=p.status==="claimed"?" ok":p.status==="optedout"||p.blocked||(p.importError&&!p.counts.classes&&!p.counts.coaches)?" bad":p.views?" ok":p.status==="sent"?" due":" plain";return `<span class="pill${c}">${esc(p.label)}</span>`};
 const outRows=()=>!OUT.list?`<p class="small muted">Loading…</p>`:!OUT.list.length?`<p class="small muted">No gyms yet. Paste a website above.</p>`
   :OUT.list.map(p=>`<button class="outrow" data-a="outpro" data-v="${esc(p.id)}"><span class="outname"><b>${esc(p.name)}</b><span class="small muted">${p.name!==p.domain?esc(p.domain):""}${p.ownerEmail?`${p.name!==p.domain?" · ":""}${esc(p.ownerEmail)}`:""}</span></span>${outPill(p)}</button>`).join("");
@@ -2391,7 +2439,8 @@ async function outLoad(){try{const j=await api("GET","/admin/prospects");OUT.lis
   clearTimeout(OUT.timer);if((OUT.list||[]).some(p=>p.importing))OUT.timer=setTimeout(()=>{if(S.ui.sheet&&/^out/.test(S.ui.sheet.k))outLoad()},3000)}
 function outreachSheet(){S.ui.sheet={k:"outreach"};S.ui.stack=[];OUT.cur=null;const ta=document.getElementById("out-text");if(ta)OUT.draft=ta.value;
   openSheet(`${sheetHead("JitsFlow team")}<div class="stack-lg"><h1>Outreach</h1>
-    <p class="muted">Paste gym websites. We read each one (a minute or two each) and make a private preview of that gym on JitsFlow, with an email to its owner.</p>
+    ${DASH.data&&DASH.data.outreach.added?`<p class="small" id="outfunnel">${(o=>[[o.added,"added"],[o.built||0,"built"],[o.sent,"emailed"],[o.opened,"opened"],[o.claimed,"claimed"]].map(([n,l])=>`<b class="mono">${nf(n)}</b> ${l}`).join(" · ")+(o.optedOut?` · ${nf(o.optedOut)} opted out`:""))(DASH.data.outreach)}</p>`:""}
+    ${learnMore("Paste gym websites: each becomes a private preview of that gym, with an email to its owner.","We read each website (a minute or two each), build the gym on JitsFlow, and write the owner an email you check before it's sent.")}
     <form id="outform" class="stack" novalidate><label class="f">Websites, one per line<textarea id="out-text" name="text" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="jpbuys.com/academy, JP Buys, jp@example.com">${esc(OUT.draft)}</textarea>
       <span class="small muted">Add the owner's name and email after a comma if you have them.</span></label><button class="btn primary" style="justify-self:start" type="submit">Add gyms</button></form>
     ${OUT.mail===false?`<p class="insight warn small">Email isn't switched on here. Use Copy email to send it from your own inbox.</p>`:""}
@@ -2455,16 +2504,14 @@ async function outAct(a,f){const p=OUT.cur&&OUT.cur.prospect;if(!p)return;
 /* Visitors (counted on our server without cookies), sign-ups and where they came from, who's using the app, every gym, outreach.
    In Me, next to Outreach, for admins only; the server refuses everyone else (GET /api/admin/overview). */
 const DASH={days:30,data:null,q:"",sort:"members",at:0};
-function dashPanel(){if(!API.me||!API.me.admin)return "";
-  return `<section class="panel stack" id="dashpanel"><h2 class="label">Dashboard · JitsFlow team</h2><p class="small">Visitors, sign-ups, gyms and who's using the app, in one place.</p><button class="btn primary" style="justify-self:start" data-a="dashopen">Open dashboard</button></section>`}
 const nf=n=>Number(n||0).toLocaleString("en-ZA");
 const dShort=d=>{try{return new Date(d+"T12:00:00Z").toLocaleDateString(undefined,{day:"numeric",month:"short"})}catch(e){return d}};
 const dWeek=d=>{try{return new Date(d+"T12:00:00Z").toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"})}catch(e){return d}};
 const dAgo=iso=>{if(!iso)return "never";const m=Math.round((Date.now()-new Date(iso))/60000);if(m<2)return "just now";if(m<60)return `${m} min ago`;const h=Math.round(m/60);if(h<24)return `${h} hour${h===1?"":"s"} ago`;const d=Math.round(h/24);return d===1?"yesterday":d<14?`${d} days ago`:outDay(iso)};
 async function dashLoad(days){if(days)DASH.days=days;const want=DASH.days;DASH.busy=true;
   try{const j=await api("GET","/admin/overview?days="+want);if(want!==DASH.days)return;DASH.data=j;DASH.at=Date.now()}catch(e){toast(e.message)}
-  DASH.busy=false;if(S.ui.sheet&&S.ui.sheet.k==="dash")dashSheet(true)}
-function dashOpen(){if(!DASH.data||Date.now()-DASH.at>60000)dashLoad();betaLoad();dashSheet()}
+  DASH.busy=false;teamRefresh()}
+function dashOpen(){if(!document.getElementById("sheet").hidden)hideSheet();go("team")} // the old way in (/app/?dash=1, Exit from support mode): the Team tab
 // Bars per day. keys: [[field, colour, label]] stacked bottom-up. Tap a bar for its numbers (like the coach's visits chart).
 function dashChart(series,keys,what){
   const W=340,H=140,pad=20,n=series.length,slot=(W-8)/n,bw=Math.max(1.5,slot*(n>40?.7:.78)),tot=s=>keys.reduce((a,k)=>a+(s[k[0]]||0),0),max=Math.max(1,...series.map(tot));
@@ -2501,26 +2548,6 @@ function dashGyms(){const d=DASH.data;if(!d)return "";const q=DASH.q.trim().toLo
       ${g.support?`<button class="btn sm" style="justify-self:start" data-a="supask" data-v="${esc(g.id)}">Manage as support</button>`:""}
       <p class="small muted">${esc(billTxt(g.billing))}. ${esc(pay)}. ${g.onApp} of ${g.members} member${g.members===1?"":"s"} on the app · ${g.coaches} coach${g.coaches===1?"":"es"} · started ${esc(outDay(g.createdAt))} · last active ${esc(dAgo(g.lastSeen))}</p></div>`}).join("")+(many?`<button class="btn" style="justify-self:start" data-a="dashallgyms">Show all ${list.length} gyms</button>`:"")}
 const roleTxt=u=>u.role==="coach"?"Coach":u.parent?"Parent":u.kid?"Kid":u.gym?"Student":"On their own";
-// Settings the team needs to fix, at the top of the dashboard (nothing shows when all is well), and today's AI use.
-function dashSystem(y){if(!y)return "";const w=[];
-  if(!y.secretOk)w.push(`<b>JF_SECRET isn't set.</b> Gyms' PayFast keys are sealed with a key made from the database address, which changes with the database password. Set JF_SECRET in Render (a long random value); keys are sealed again with it on the next start.`);
-  if(y.cardsTestMode&&y.production)w.push(`<b>Card payments are in test mode.</b> PAYFAST_MERCHANT_ID isn't set, so payments go to PayFast's sandbox and no real money moves.`);
-  if(y.ai&&y.ai.paused)w.push(`<b>Reading with AI is paused for today:</b> the daily budget is used up. Proofs are kept for coaches to check by hand.`);
-  const pfo=y.payfastOps||{},seen=(k,id)=>` <button class="linkbtn small" data-a="pfseen" data-v="${k}:${esc(id)}">Done</button>`;
-  for(const o of pfo.failed||[])w.push(`<b>Cancel by hand in PayFast:</b> ${esc(o.label||"a subscription")}. JitsFlow tried for a day; PayFast said: ${esc(o.error||"no answer")}.${seen("op",o.id)}`);
-  for(const f of y.payfastFlags||[])w.push(`<b>Check a ${/^ps-/.test(f.kind)?"Paystack":"PayFast"} payment${f.gym?` (${esc(f.gym)})`:""}:</b> ${esc(f.note)}${seen("flag",f.id)}`);
-  const x=y.paystack,psSeen=(k,id)=>` <button class="linkbtn small" data-a="psseen" data-v="${k}:${esc(id)}">Done</button>`;
-  if(x&&x.test&&y.production)w.push(`<b>Member card payments are in Paystack's test mode.</b> PAYSTACK_SECRET_KEY is a test key, so no real money moves.`);
-  // An open chargeback stays here (no Done) until Paystack resolves it; a resolved one can be marked done.
-  for(const d of (x&&x.disputes)||[])w.push(d.status==="resolved"?`<b>Chargeback${d.gym?` at ${esc(d.gym)}`:""} resolved:</b> ${money(d.cents||0,"ZAR")} (Paystack ${esc(d.reference)}), ${esc(d.resolution||"no resolution given")}.${psSeen("dispute",d.id)}`
-    :`<b>Chargeback${d.gym?` at ${esc(d.gym)}`:""}:</b> ${money(d.cents||0,"ZAR")} (Paystack ${esc(d.reference)})${d.dueAt?`, answer by ${esc(outDay(d.dueAt))}`:""}. Answer it in Paystack › Disputes with the gym's evidence (the head coach has been asked). <span class="muted">Stays here until Paystack resolves it.</span>`);
-  for(const m of (x&&x.moveFailed)||[])w.push(`<b>${esc(m.gym)} can't take cards:</b> its payout account couldn't be moved to Paystack's live mode (${esc(m.error||"no reason given")}). JitsFlow tries again every hour; if it keeps failing, ask the head coach to save their bank details again under Gym › Getting paid.`);
-  for(const r of (x&&x.refundsFailed)||[])w.push(`<b>A refund failed${r.gym?` at ${esc(r.gym)}`:""}:</b> ${money(r.cents,"ZAR")} (Paystack ${esc(r.reference)}): ${esc(r.error||"no reason given")}. The head coach has been told.${psSeen("refund",r.id)}`);
-  for(const g of y.planSync||[])w.push(`<b>${esc(g.name)}'s plan amount isn't updated at PayFast yet</b> (still trying): ${esc(g.error)}.`);
-  if(pfo.trying)w.push(`${nf(pfo.trying)} PayFast cancel${pfo.trying===1?" is":"s are"} still being tried (every 15 minutes at first).`);
-  if((y.payfastBroken||[]).length)w.push(`<b>PayFast needs reconnecting</b> for ${y.payfastBroken.map(g=>esc(g.name)).join(", ")}. Their saved keys can't be decrypted; the head coaches have been emailed.`);
-  const a=y.ai||{},aiLine=a.on?`<p class="small muted">AI today: ${nf(a.calls)} of ${nf(a.maxCalls)} reads, about ${nf(Math.round(a.tokens/1000))}k of ${nf(Math.round(a.maxTokens/1000))}k tokens.</p>`:"";
-  return (w.length?`<section class="panel stack" id="dashsystem"><h2 class="label">Needs attention</h2>${w.map(x=>`<p class="small">${x}</p>`).join("")}</section>`:"")+aiLine}
 /* Google Ads conversions: sign-ups from ad clicks go back to Google Ads by themselves (it fetches a file daily: backend/adsfeed.js).
    The file's address, username and password show here after a tap, with the one-time set-up in Google Ads. */
 const ADS={feed:null,ask:false};
@@ -2535,49 +2562,83 @@ function dashAds(a){if(!a)return "";const f=ADS.feed,n=a.gym+a.member;
       <li>Leave auto-tagging on (Admin › Account settings). It's on unless someone turned it off.</li></ol></details>
     <div class="row"><a class="btn" href="/api/admin/ads-conversions.csv" download>Download the file</a><button class="btn" data-a="adsnew">${ADS.ask?"Sure? Google Ads needs the new one":"New password"}</button></div>`
     :`<button class="btn" style="justify-self:start" data-a="adsshow">Show address and password</button>`}</section>`}
-async function adsFeed(fresh){try{ADS.feed=await api("POST","/admin/ads-feed/"+(fresh?"new":"reveal"),{});if(fresh)toast("New password made. Paste it into the schedule in Google Ads.")}catch(e){toast(e.message)}ADS.ask=false;if(S.ui.sheet&&S.ui.sheet.k==="dash")dashSheet(true)}
-function dashSheet(keep){S.ui.sheet={k:"dash"};S.ui.stack=[];const d=DASH.data;
-  const seg=`<div class="seg3" role="group" aria-label="Days shown">${[7,30,90].map(n=>`<button data-a="dashdays" data-v="${n}" aria-pressed="${DASH.days===n}">${n} days</button>`).join("")}</div>`;
-  if(!d){openSheet(`${sheetHead("JitsFlow team")}<div class="stack-lg dash"><h1>Dashboard</h1>${seg}<p class="small muted">Loading…</p></div>`,keep);return}
-  const T=d.totals,S7=d.series,sum=k=>S7.reduce((a,s)=>a+s[k],0),since=d.countingSince;
-  const tile=(n,l,sub)=>`<div class="stat"><b>${nf(n)}</b><span>${l}</span>${sub?`<small>${sub}</small>`:""}</div>`;
-  const vNote=!since?`Visitor counting starts with the next visit to the website.`:since>d.from?`Visitor counting started on ${dShort(since)}, so earlier days show nothing.`:"";
-  // Real people only (the page's own "opened in a browser" signal), and how many the server sent pages to, scanners and robots included.
-  const ss=d.seenSince,sNote=!ss?`These count every page sent, including email scanners and robots that pretend to be browsers.`
-    :`Counted only when a page opens in front of someone (a tap, a scroll or 8 seconds on screen), so email scanners and robots are left out. Pages were sent to ${nf(sum("sentTo"))} in these days, those included.${ss>d.from?` Before ${dShort(ss)}, every page sent counted.`:""}`;
-  const sorts=[["members","Members"],["active","Active"],["seen","Last seen"],["newest","Newest"]];
-  const o=d.outreach,ppl=[[T.active1,"people used the app today"],[T.active7,"people used the app this week"],[T.active30,"people used the app in the last 30 days"],[T.coaches,"coaches"],[T.members,`students in gyms (${nf(T.membersOnApp)} on the app, the rest added by their coach)`],[T.kids,"kids on a parent's login"],[T.selfStudy,"people studying on their own, without a gym"],[T.new1,"signed up today"],[T.new7,"signed up this week"],[T.new30,"signed up in the last 30 days"]];
-  openSheet(`${sheetHead("JitsFlow team")}<div class="stack-lg dash">
-    <div class="stack" style="gap:4px"><h1>Dashboard</h1><p class="small muted">Updated ${esc(new Date(DASH.at).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"}))} · <button class="linkbtn" data-a="dashload">Refresh</button></p></div>
-    ${dashSystem(d.system)}${dashPayouts(d.system&&d.system.paystack)}
-    <div class="stats four dtiles">${tile(d.visitors.today,"Visitors today",`${nf(d.visitors.week)} this week`)}${tile(T.new7,"Sign-ups this week",`${nf(T.new1)} today`)}${tile(T.active7,"Used the app this week",`${nf(T.active1)} today`)}${tile(T.gyms,"Gyms",`${nf(T.gymsActive)} active this week`)}</div>
-    ${seg}
-    <section class="panel stack"><div class="row between"><h2 class="label">Website visitors</h2><span class="small muted">${nf(sum("visitors"))} in ${d.days} days</span></div>
-      ${dashChart(S7,[["visitors","var(--chart)","visitors"]],"Website visitors")}
-      <p class="small muted">${nf(sum("views"))} pages viewed. The app was opened ${nf(sum("appOpens"))} times in a browser. ${sNote} ${vNote}</p></section>
-    <section class="panel stack"><div class="row between"><h2 class="label">Sign-ups</h2><span class="small muted">${nf(sum("students")+sum("coaches"))} in ${d.days} days · ${nf(sum("gyms"))} new gym${sum("gyms")===1?"":"s"}</span></div>
-      ${dashChart(S7,[["students","var(--chart)","students"],["coaches","var(--good)","coaches"]],"Sign-ups")}</section>
-    <section class="panel stack"><h2 class="label">Gyms · ${nf(d.gyms.length)}</h2>
-      ${d.gyms.length>3?`<input id="dash-q" type="search" placeholder="Search gyms or head coaches" value="${esc(DASH.q)}" autocomplete="off" aria-label="Search gyms">`:""}
-      ${d.gyms.length>1?`<div class="seg4" role="group" aria-label="Sort gyms by">${sorts.map(([k,l])=>`<button data-a="dashsort" data-v="${k}" aria-pressed="${DASH.sort===k}">${l}</button>`).join("")}</div>`:""}
-      <div id="dash-gyms" class="dgyms">${dashGyms()}</div></section>
-    <section class="panel stack"><h2 class="label">Newest sign-ups</h2>
-      ${d.recent.length?`<div class="drecent">${d.recent.map((u,i)=>`${i===8?`<details class="drest"><summary class="linkbtn">Show ${d.recent.length-8} more</summary>`:""}<div class="drow"><div class="row between" style="flex-wrap:nowrap"><b class="dgname">${esc(u.name)}</b><span class="small muted" style="white-space:nowrap">${esc(dAgo(u.at))}</span></div>
+async function adsFeed(fresh){try{ADS.feed=await api("POST","/admin/ads-feed/"+(fresh?"new":"reveal"),{});if(fresh)toast("New password made. Paste it into the schedule in Google Ads.")}catch(e){toast(e.message)}ADS.ask=false;teamRefresh()}
+/* ============ TEAM (a tab for the JitsFlow team only) ============ */
+/* What needs the team first (each with its one button), three numbers, then Gyms, Sign-ups, Visitors and ads, Outreach and Beta,
+   each its own sheet. Two columns on a computer. Support mode (managing a gym as its head coach) starts from a gym in Gyms. */
+const isTeamUser=()=>!!(API.me&&API.me.admin&&!API.support&&!API.preview);
+const PS_DISPUTES="https://dashboard.paystack.com/#/disputes";
+function teamLoad(){if((!DASH.data||Date.now()-DASH.at>60000)&&!DASH.busy)dashLoad();if(!BETA.data&&!BETA.busy){BETA.busy=1;betaLoad().finally(()=>{BETA.busy=0})}}
+// Whatever is showing again, after new numbers: the open Team sheet, or the Team page.
+function teamRefresh(){const sh=document.getElementById("sheet"),open=sh&&!sh.hidden,k=open&&S.ui.sheet&&S.ui.sheet.k;
+  if(k==="team")teamSheet(S.ui.sheet.v,true);else if(k==="psv")psvSheet(S.ui.sheet.id,true);else if(!open&&S.ui.tab==="team")render()}
+function dashSheet(){teamRefresh()}
+// Needs you: [{t: what, sub: which gym and how much, btn: its one button, more: the full story (Details)}].
+function teamNeeds(){const d=DASH.data,y=(d&&d.system)||{},x=y.paystack||{},pfo=y.payfastOps||{},b=BETA.data,out=[];
+  const B=(a,v,l,pri)=>`<button class="btn sm${pri?" primary":""}" data-a="${a}" data-v="${esc(v)}">${l}</button>`,R=(t,sub,btn,more)=>out.push({t,sub,btn,more});
+  for(const g of x.toVerify||[])R("Verify payout",`${g.gym} · ${g.bankName} ••${g.last4}`,B("psverifyopen",g.id,"Verify",1));
+  for(const v of x.disputes||[])if(v.status==="resolved")R(`Chargeback resolved · ${money(v.cents||0,"ZAR")}`,`${v.gym||"A gym"} · ${v.resolution||"no resolution given"}`,B("psseen","dispute:"+v.id,"Done"));
+    else R(`Chargeback · ${money(v.cents||0,"ZAR")}`,`${v.gym||"A gym"}${v.dueAt?` · answer by ${outDay(v.dueAt)}`:""}`,`<a class="btn sm primary" href="${PS_DISPUTES}" target="_blank" rel="noopener">Open</a>`,
+      `Paystack reference ${v.reference}. Answer it in Paystack › Disputes with the gym's evidence (the head coach has been asked). It stays here until Paystack resolves it.`);
+  for(const r of x.refundsFailed||[])R(`Refund failed · ${money(r.cents,"ZAR")}`,`${r.gym||"A gym"} · ${r.error||"no reason given"}`,B("psseen","refund:"+r.id,"Done"),`Paystack reference ${r.reference}. The head coach has been told.`);
+  for(const m of x.moveFailed||[])R(`${m.gym} can't take cards`,`Payout account not moved to live: ${m.error||"no reason given"}`,B("teamgym",m.gym,"Gym"),"JitsFlow tries again every hour. If it keeps failing, ask the head coach to save their bank details again under Gym › Getting paid.");
+  for(const o of pfo.failed||[])R("Cancel by hand in PayFast",o.label||"a subscription",B("pfseen","op:"+o.id,"Done"),`JitsFlow tried for a day; PayFast said: ${o.error||"no answer"}.`);
+  for(const f of y.payfastFlags||[])R(`Check a ${/^ps-/.test(f.kind)?"Paystack":"PayFast"} payment`,`${f.gym?f.gym+" · ":""}${f.note}`,B("pfseen","flag:"+f.id,"Done"));
+  const det=(t,sub,more)=>R(t,sub,null,more);
+  for(const g of y.planSync||[])det(`${g.name}'s plan price isn't at PayFast yet`,"Still trying",g.error);
+  if((y.payfastBroken||[]).length)det("PayFast needs reconnecting",y.payfastBroken.map(g=>g.name).join(", "),"Their saved keys can't be decrypted; the head coaches have been emailed.");
+  if(d&&y.secretOk===false)det("JF_SECRET isn't set","Set it in Render","Gyms' PayFast keys are sealed with a key made from the database address, which changes with the database password. Set JF_SECRET in Render (a long random value); keys are sealed again with it on the next start.");
+  if(y.cardsTestMode&&y.production)det("Plan payments in test mode","PAYFAST_MERCHANT_ID isn't set","Payments go to PayFast's sandbox and no real money moves.");
+  if(x.test&&y.production)det("Member card payments in test mode","PAYSTACK_SECRET_KEY is a test key","No real money moves.");
+  if(y.ai&&y.ai.paused)det("Reading with AI is paused today","The daily budget is used up","Proofs are kept for coaches to check by hand.");
+  if(b){for(const g of b.gyms.filter(g=>g.beta&&g.beta.status==="applied"))R("Beta application",g.name,B("teamsheet","beta","Open"));
+    const fb=b.feedback.filter(f=>!f.done).length;if(fb)R(`Beta feedback · ${fb}`,"To read",B("teamsheet","beta","Open"))}
+  return out}
+function viewTeam(){if(!isTeamUser())return `${header()}<div class="empty">Team tools are for the JitsFlow team.</div>`;teamLoad();
+  const d=DASH.data,T=d&&d.totals,ns=d?teamNeeds():[];TEAM.needs=ns;
+  const tile=(n,l,k)=>`<button class="mtile" data-a="teamsheet" data-v="${k}"><b>${d?nf(n):"…"}</b><span>${l}</span></button>`;
+  const row=(k,l,sub)=>`<button class="navrow" data-a="teamsheet" data-v="${k}"><span><b>${l}</b>${sub?`<span class="small muted">${sub}</span>`:""}</span><span class="chev" aria-hidden="true">›</span></button>`;
+  const o=d&&d.outreach,bg=BETA.data?BETA.data.gyms.filter(g=>g.beta&&g.beta.status==="accepted").length:null;
+  return `${header()}<div class="stack-lg team"><div class="row between"><h1 style="font-size:34px">Team</h1>${d?`<button class="linkbtn small" data-a="dashload">Updated ${esc(new Date(DASH.at).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"}))} · Refresh</button>`:""}</div>
+    <div class="teamgrid"><section class="stack" id="teamneeds" aria-label="Needs you"><h2 class="label">${!d?"Needs you":ns.length?`Needs you · ${ns.length}`:"Needs you"}</h2>
+      ${!d?`<p class="small muted">Loading…</p>`:ns.length?`<div class="list needlist">${ns.map((n,i)=>`<div class="needrow"><span class="needic" aria-hidden="true">!</span><span class="needt"><b>${esc(n.t)}</b><span class="small muted">${esc(n.sub||"")}</span></span>${n.btn||`<button class="btn sm" data-a="teamwhy" data-v="${i}">Details</button>`}</div>`).join("")}</div>`
+        :`<p class="nothing" id="teamnothing"><span aria-hidden="true">✓</span> Nothing needs you</p>`}</section>
+    <div class="stack-lg"><div class="mtiles" id="teamtiles">${tile(d&&d.visitors.today,"visitors today","visitors")}${tile(T&&T.new7,"sign-ups this week","signups")}${tile(T&&T.gyms,`gym${T&&T.gyms===1?"":"s"}`,"gyms")}</div>
+    <div class="list navrows" id="teamrows">${row("gyms",`Gyms${d?" · "+nf(d.gyms.length):""}`,"Manage as support from here")}${row("signups","Sign-ups",T?`${nf(T.new7)} this week · ${nf(T.active7)} used the app`:"")}
+      ${row("visitors","Visitors and ads",d?`${nf(d.visitors.week)} this week${d.ads?` · ${nf(d.ads.gym+d.ads.member)} from ads`:""}`:"")}${row("outreach","Outreach",o?`${nf(o.sent)} sent · ${nf(o.claimed)} claimed`:"")}${row("beta","Beta",bg!==null?`${nf(bg)} in the beta`:"")}</div>
+    ${d&&d.system&&d.system.ai&&d.system.ai.on?`<p class="small muted">AI today: ${nf(d.system.ai.calls)} of ${nf(d.system.ai.maxCalls)} reads${(d.system.payfastOps||{}).trying?` · ${nf(d.system.payfastOps.trying)} PayFast cancel${d.system.payfastOps.trying===1?"":"s"} being retried`:""}.</p>`:""}</div></div></div>`}
+const TEAM={needs:[]};
+function teamWhy(i){const n=TEAM.needs[+i];if(!n)return;S.ui.sheet={k:"teamwhy"};S.ui.stack=[];openSheet(`${sheetHead("Needs you")}<div class="stack-lg"><h1>${esc(n.t)}</h1><p><b>${esc(n.sub||"")}</b></p>${n.more?`<p>${esc(n.more)}</p>`:""}</div>`)}
+const daysSeg=()=>`<div class="seg3" role="group" aria-label="Days shown">${[7,30,90].map(n=>`<button data-a="dashdays" data-v="${n}" aria-pressed="${DASH.days===n}">${n} days</button>`).join("")}</div>`;
+// One Team sheet: gyms, sign-ups, visitors and ads, beta. (Outreach has its own.)
+function teamSheet(k,keep){if(k==="outreach"){outreachSheet();return}S.ui.sheet={k:"team",v:k};S.ui.stack=[];const d=DASH.data;
+  const title={gyms:"Gyms",signups:"Sign-ups",visitors:"Visitors and ads",beta:"Beta"}[k]||"Team";
+  if(!d&&k!=="beta"){openSheet(`${sheetHead("Team")}<div class="stack-lg dash"><h1>${title}</h1><p class="small muted">Loading…</p></div>`,keep);teamLoad();return}
+  const S7=d?d.series:[],sum=f=>S7.reduce((a,s)=>a+s[f],0),T=d&&d.totals,since=d&&d.countingSince;let body="";
+  if(k==="gyms"){const sorts=[["members","Members"],["active","Active"],["seen","Last seen"],["newest","Newest"]];
+    body=`${d.gyms.length>3?`<input id="dash-q" type="search" placeholder="Search gyms or head coaches" value="${esc(DASH.q)}" autocomplete="off" aria-label="Search gyms">`:""}
+      ${d.gyms.length>1?`<div class="seg4" role="group" aria-label="Sort gyms by">${sorts.map(([s,l])=>`<button data-a="dashsort" data-v="${s}" aria-pressed="${DASH.sort===s}">${l}</button>`).join("")}</div>`:""}
+      <div id="dash-gyms" class="dgyms">${dashGyms()}</div>`}
+  else if(k==="signups"){const ppl=[[T.active1,"used the app today"],[T.active7,"used the app this week"],[T.active30,"used the app in 30 days"],[T.coaches,"coaches"],[T.members,`students in gyms (${nf(T.membersOnApp)} on the app)`],[T.kids,"kids on a parent's login"],[T.selfStudy,"studying without a gym"],[T.new1,"signed up today"],[T.new30,"signed up in 30 days"]];
+    body=`${daysSeg()}<section class="panel stack"><div class="row between"><h2 class="label">Sign-ups</h2><span class="small muted">${nf(sum("students")+sum("coaches"))} in ${d.days} days · ${nf(sum("gyms"))} new gym${sum("gyms")===1?"":"s"}</span></div>
+        ${dashChart(S7,[["students","var(--chart)","students"],["coaches","var(--good)","coaches"]],"Sign-ups")}</section>
+      <section class="panel stack"><h2 class="label">Newest</h2>${d.recent.length?`<div class="drecent">${d.recent.map((u,i)=>`${i===8?`<details class="drest"><summary class="linkbtn">Show ${d.recent.length-8} more</summary>`:""}<div class="drow"><div class="row between" style="flex-wrap:nowrap"><b class="dgname">${esc(u.name)}</b><span class="small muted" style="white-space:nowrap">${esc(dAgo(u.at))}</span></div>
         <span class="small">${u.email?`<a href="mailto:${esc(u.email)}">${esc(u.email)}</a> · `:""}${roleTxt(u)}${u.gym?` at ${esc(u.gym)}`:""}</span><span class="small muted">From ${esc(u.source.name)}${u.source.paid?" (paid)":""}${u.campaign?`, campaign “${esc(u.campaign)}”`:""}</span></div>`).join("")}${d.recent.length>8?"</details>":""}</div>`:`<p class="small muted">No one has signed up yet.</p>`}</section>
-    <div class="dgrid">
-    <section class="panel stack"><h2 class="label">Where visitors come from</h2>${dashBars(d.sources,{extra:paidPill,empty:since?"No visitors in these days yet.":"Counting starts with the next visit."})}
-      ${d.campaigns.length?`<h3 class="label dsub">Campaigns</h3>${dashBars(d.campaigns,{extra:r=>r.ads?` <span class="pill due">ads</span>`:""})}`:""}
-      <p class="small muted">Direct: they typed the address, used a bookmark, or the link didn't say where it came from.</p></section>
-    <section class="panel stack"><h2 class="label">Where sign-ups come from</h2>${dashBars(d.signupSources,{extra:r=>paidPill(r)+`<span class="small muted"> ${[r.students?`${r.students} student${r.students===1?"":"s"}`:"",r.coaches?`${r.coaches} coach${r.coaches===1?"":"es"}`:""].filter(Boolean).join(", ")}</span>`,empty:"No sign-ups in these days."})}</section>
-    <section class="panel stack"><h2 class="label">Most viewed pages</h2>${dashBars(d.pages,{name:r=>pageName(r.path),empty:"No pages viewed in these days yet."})}</section>
-    <section class="panel stack"><h2 class="label">Countries</h2>${dashBars(d.countries,{name:r=>dCountry(r.code),empty:"No visitors in these days yet."})}</section>
-    </div>
-    <section class="panel stack"><h2 class="label">People</h2><div class="dppl">${ppl.map(([n,l])=>`<div><b class="mono">${nf(n)}</b><span>${esc(l)}</span></div>`).join("")}</div></section>
-    <section class="panel stack"><h2 class="label">Beta</h2><p class="small muted">Gyms that applied for the beta, their deal and features, and their feedback.</p><div id="dash-beta" class="dgyms">${betaAdmin()}</div></section>
-    ${dashAds(d.ads)}
-    <section class="panel stack"><h2 class="label">Outreach</h2>${o.added?dashBars([{name:"Gyms added",n:o.added},{name:"Built, not claimed",n:o.built||0},{name:"Emailed",n:o.sent},{name:"Opened their gym",n:o.opened},{name:"Claimed their gym",n:o.claimed}])+(o.optedOut?`<p class="small muted">${nf(o.optedOut)} opted out.</p>`:""):`<p class="small muted">No outreach yet.</p>`}</section>
-    <p class="small muted">How visitors are counted: on JitsFlow's own server, without cookies, so it works whether or not someone allows Google Analytics. A visitor is one phone or computer on one day: the same person on two days counts twice. Bots and link previews aren't counted. No addresses are kept, and counts are kept for 13 months. Days run on UTC time (they start at 02:00 in South Africa). Counts update about once a minute.</p>
-    </div>`,keep)}
+      <section class="panel stack"><h2 class="label">Where sign-ups come from</h2>${dashBars(d.signupSources,{extra:r=>paidPill(r)+`<span class="small muted"> ${[r.students?`${r.students} student${r.students===1?"":"s"}`:"",r.coaches?`${r.coaches} coach${r.coaches===1?"":"es"}`:""].filter(Boolean).join(", ")}</span>`,empty:"No sign-ups in these days."})}</section>
+      <section class="panel stack"><h2 class="label">People</h2><div class="dppl">${ppl.map(([n,l])=>`<div><b class="mono">${nf(n)}</b><span>${esc(l)}</span></div>`).join("")}</div></section>`}
+  else if(k==="visitors"){const ss=d.seenSince,vNote=!since?"Counting starts with the next visit to the website.":since>d.from?`Counting started on ${dShort(since)}.`:"";
+    body=`${daysSeg()}<section class="panel stack"><div class="row between"><h2 class="label">Website visitors</h2><span class="small muted">${nf(sum("visitors"))} in ${d.days} days</span></div>
+        ${dashChart(S7,[["visitors","var(--chart)","visitors"]],"Website visitors")}
+        ${learnMore(`${nf(sum("views"))} pages viewed · app opened ${nf(sum("appOpens"))} times. ${vNote}`,`${ss?`A visitor counts only when a page opens in front of someone (a tap, a scroll or 8 seconds on screen), so email scanners and robots are left out. Pages were sent to ${nf(sum("sentTo"))} in these days, those included.${ss>d.from?` Before ${dShort(ss)}, every page sent counted.`:""}`:"These count every page sent, including email scanners and robots that pretend to be browsers."} Counted on JitsFlow's own server, without cookies. One phone or computer on one day is one visitor. No addresses are kept; counts are kept for 13 months. Days run on UTC time (they start at 02:00 in South Africa).`)}</section>
+      ${dashAds(d.ads)}
+      <div class="dgrid"><section class="panel stack"><h2 class="label">Where visitors come from</h2>${dashBars(d.sources,{extra:paidPill,empty:since?"No visitors in these days yet.":"Counting starts with the next visit."})}
+        ${d.campaigns.length?`<h3 class="label dsub">Campaigns</h3>${dashBars(d.campaigns,{extra:r=>r.ads?` <span class="pill due">ads</span>`:""})}`:""}</section>
+      <section class="panel stack"><h2 class="label">Most viewed pages</h2>${dashBars(d.pages,{name:r=>pageName(r.path),empty:"No pages viewed in these days yet."})}</section>
+      <section class="panel stack"><h2 class="label">Countries</h2>${dashBars(d.countries,{name:r=>dCountry(r.code),empty:"No visitors in these days yet."})}</section></div>`}
+  else if(k==="beta")body=`<div id="dash-beta" class="dgyms">${betaAdmin()}</div>`;
+  openSheet(`${sheetHead("Team")}<div class="stack-lg dash"><h1>${title}</h1>${body}</div>`,keep)}
+// Needs you's "Gym" button: the Gyms sheet, searched for that gym.
+function teamGym(name){DASH.q=name||"";teamSheet("gyms")}
 
 /* ============ CLAIMING A GYM FROM ITS PREVIEW (/try/<token> → /app/?claimgym=<token>) ============ */
 async function claimInit(tok){S.ui.claimGym=tok;
@@ -2742,7 +2803,7 @@ async function fbSend(f){const text=(f.querySelector("[name=text]")||{}).value||
 
 /* ============ THE TEAM'S BETA SECTION (dashboard) ============ */
 const BETA={data:null,open:null};
-async function betaLoad(){try{BETA.data=await api("GET","/admin/beta")}catch(e){toast(e.message)}const el=document.getElementById("dash-beta");if(el)el.innerHTML=betaAdmin()}
+async function betaLoad(){try{BETA.data=await api("GET","/admin/beta")}catch(e){toast(e.message)}const el=document.getElementById("dash-beta");if(el)el.innerHTML=betaAdmin();else teamRefresh()}
 const BSTAT={applied:["due","Applied"],accepted:["ok","In the beta"],declined:["plain","Declined"],left:["bad","Left"]};
 function betaAdmin(){const d=BETA.data;if(!d)return `<p class="small muted">Loading…</p>`;
   const gyms=d.gyms,fb=d.feedback,dd=d.defaults,open=fb.filter(x=>!x.done).length;

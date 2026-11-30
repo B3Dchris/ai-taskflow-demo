@@ -285,35 +285,66 @@ const up = async (base) => { for (let i = 0; i < 80; i++) { try { await fetch(ba
       ok(x && x.signup_source && x.signup_source.click === "gclid" && x.signup_source.click_id === "TeSt_CLICK-9" && x.signup_source.utm_campaign === "owners" && x.signup_source.land === "/coaches/", "a gym started after the ad keeps the click id: " + JSON.stringify(x && x.signup_source));
       ok(!p.errs.length, "no script errors signing up: " + p.errs.join(", "));
       await p.context().close(); }
-    // Only admins see the dashboard.
+    // Only the team gets the Team tab (Phase 3: it replaces the dashboard panel in Me).
     { const p = await phone(coach.cookie()); await p.goto(BASE + "/app/#me"); await wait(1500);
-      ok(await ev(p, () => !document.querySelector('[data-a="dashopen"]') && !document.getElementById("dashpanel")), "a coach doesn't see the dashboard"); await p.context().close(); }
+      ok(await ev(p, () => document.querySelector('nav.tabs [data-v="team"]').hidden && !document.querySelector('[data-a="dashopen"]') && !document.getElementById("dashpanel")), "a coach doesn't get the Team tab");
+      await ev(p, () => go("team")); await wait(500); ok(await ev(p, () => S.ui.tab !== "team" && !document.getElementById("teamneeds")), "and #team sends them back to their own screens");
+      await p.context().close(); }
+    const ov = (await admin("GET", "/admin/overview")).j;
     for (const [label, opts] of [["phone", {}], ["phone, dark", { colorScheme: "dark" }], ["desktop", { viewport: { width: 1280, height: 900 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 }]]) {
       const p = await phone(admin.cookie(), opts); const w = opts.viewport ? opts.viewport.width : 390;
+      const fits = () => ev(p, (w) => document.documentElement.scrollWidth <= w && [...document.querySelectorAll(document.getElementById("sheet").hidden ? "#app *" : "#sheet *")].every((e) => e.getBoundingClientRect().right <= w + 1), w);
       await p.goto(BASE + "/app/#me"); await wait(1500);
-      ok(await ev(p, () => !!document.querySelector('#dashpanel [data-a="dashopen"]')), `${label}: the admin sees the dashboard panel in Me`);
-      await ev(p, () => { if (!document.getElementById("sheet").hidden) hideSheet(); go("me"); }); await wait(300); // the first-run welcome
-      await p.click('[data-a="dashopen"]'); await wait(1500);
-      ok(await ev(p, () => document.querySelectorAll("#dash-gyms .dgym").length === 12 && /Show all 44 gyms/.test(document.getElementById("dash-gyms").innerText)), `${label}: the 12 biggest gyms first, with Show all`);
+      ok(await ev(p, () => !document.querySelector('nav.tabs [data-v="team"]').hidden && !document.getElementById("dashpanel") && !document.getElementById("outpanel")), `${label}: the admin has a Team tab, and Me no longer has the dashboard and outreach panels`);
+      await ev(p, () => { if (!document.getElementById("sheet").hidden) hideSheet(); }); await wait(200); // the first-run welcome
+      await p.click('nav.tabs [data-v="team"]'); await wait(2000);
+      let t = await ev(p, () => document.getElementById("app").innerText);
+      ok(await ev(p, () => S.ui.tab === "team" && location.hash === "#team"), `${label}: Team opens`);
+      ok(/Needs you/i.test(t) && await ev(p, () => !!document.querySelector("#teamneeds .needrow") || /Nothing needs you/.test(document.getElementById("teamneeds").innerText)), `${label}: Needs you first: its rows, or one 'Nothing needs you' line`);
+      ok(await ev(p, () => document.querySelectorAll("#teamneeds .needrow").length === 0 || [...document.querySelectorAll("#teamneeds .needrow")].every((r) => r.querySelectorAll("button,a.btn").length === 1)), `${label}: each Needs you row has its one button`);
+      const tiles = await ev(p, () => [...document.querySelectorAll("#teamtiles .mtile")].map((x) => x.innerText.replace(/\s+/g, " ").trim()));
+      ok(tiles.length === 3 && tiles[0] === `${ov.visitors.today} visitors today` && tiles[1] === `${ov.totals.new7} sign-ups this week` && new RegExp(`^${ov.totals.gyms} gyms?$`).test(tiles[2]), `${label}: three tiles (visitors today, the real-browser count; sign-ups this week; gyms): ` + JSON.stringify(tiles));
+      ok(await ev(p, () => ["gyms", "signups", "visitors", "outreach", "beta"].every((k) => document.querySelector(`#teamrows [data-a="teamsheet"][data-v="${k}"]`))), `${label}: Gyms, Sign-ups, Visitors and ads, Outreach and Beta each open their own sheet`);
+      ok(await fits(), `${label}: Team: no sideways scroll`);
+      ok(await ev(p, () => [...document.querySelectorAll("#app button,#app a.btn")].filter((b) => b.offsetParent).every((b) => b.getBoundingClientRect().height >= 44 || b.classList.contains("linkbtn"))), `${label}: Team's buttons are 44px or taller`);
+      if (label === "desktop") ok(await ev(p, () => { const a = document.getElementById("teamneeds").getBoundingClientRect(), b = document.getElementById("teamtiles").getBoundingClientRect(); return b.left > a.right && Math.abs(a.top - b.top) < 60 && document.getElementById("app").getBoundingClientRect().width > 1000; }), "desktop: two columns (Needs you on the left, tiles and rows on the right), the page as wide as the screen allows");
+      else ok(await ev(p, () => { const a = document.getElementById("teamneeds").getBoundingClientRect(), b = document.getElementById("teamtiles").getBoundingClientRect(); return b.top >= a.bottom; }), `${label}: one column on a phone`);
+      // Gyms: the 12 biggest first, Show all, search and sort.
+      await p.click('#teamrows [data-v="gyms"]'); await wait(600);
+      ok(await ev(p, () => S.ui.sheet.k === "team" && document.querySelectorAll("#dash-gyms .dgym").length === 12 && /Show all 44 gyms/.test(document.getElementById("dash-gyms").innerText)), `${label}: Gyms: the 12 biggest gyms first, with Show all`);
       await p.click('[data-a="dashallgyms"]'); await wait(200);
-      const t = await ev(p, () => document.getElementById("sheet").innerText);
-      ok(/Dashboard/.test(t) && /Visitors today/i.test(t) && /Lions BJJ/.test(t) && /Google Ads/.test(t) && /Coach Kim/.test(t) && /kim@lions\.test/.test(t) && /Used the app this week/i.test(t), `${label}: the dashboard shows tiles, gyms, sources and head coaches: ` + t.slice(0, 200).replace(/\n/g, " | "));
-      ok(await ev(p, (w) => document.documentElement.scrollWidth <= w && [...document.querySelectorAll("#sheet *")].every((e) => e.getBoundingClientRect().right <= w + 1), w), `${label}: no sideways scroll`);
-      ok(await ev(p, () => document.querySelectorAll("#sheet .chart svg").length === 2 && document.querySelectorAll("#sheet .chart .bar").length === 60), `${label}: two charts, 30 days each`);
+      t = await ev(p, () => document.getElementById("sheet").innerText);
+      ok(/Lions BJJ/.test(t) && /Coach Kim/.test(t) && /kim@lions\.test/.test(t) && !/Website visitors/i.test(t), `${label}: Gyms has the gyms and their head coaches, and nothing else: ` + t.slice(0, 160).replace(/\n/g, " | "));
+      ok(await fits(), `${label}: Gyms: no sideways scroll`);
+      if (label === "phone") {
+        await p.fill("#dash-q", "lions"); await wait(200);
+        ok(await ev(p, () => document.querySelectorAll("#dash-gyms .dgym").length === 1), "searching gyms filters the list");
+        await p.fill("#dash-q", ""); await p.tap('[data-a="dashsort"][data-v="newest"]'); await wait(200);
+        ok(await ev(p, () => document.querySelector("#dash-gyms .dgym b").textContent === "Ad Gym"), "sorting by newest puts the newest gym first");
+      }
+      await p.click("#sheetbar [data-a=back]"); await wait(400);
+      ok(await ev(p, () => document.getElementById("sheet").hidden && S.ui.tab === "team"), `${label}: Close goes back to Team`);
+      // Visitors and ads: the chart, where they come from, and the Google Ads feed (address, username and password after a tap).
+      await p.click('#teamrows [data-v="visitors"]'); await wait(600);
+      t = await ev(p, () => document.getElementById("sheet").innerText);
+      ok(/Website visitors/i.test(t) && /Google Ads/i.test(t) && /Where visitors come from/i.test(t) && await ev(p, () => document.querySelectorAll("#sheet .chart svg").length === 1 && document.querySelectorAll("#sheet .chart .bar").length === 30), `${label}: Visitors and ads: one chart of 30 days, sources and Google Ads`);
       await p.click('#dashads [data-a="adsshow"]'); await wait(800);
       ok(await ev(p, (w) => { const el = document.getElementById("dashads"); return !!el && /Password/.test(el.innerText) && /ads-conversions\.csv/.test(el.innerText) && /JitsFlow gym sign-up/.test(el.innerHTML)
         && document.documentElement.scrollWidth <= w && [...el.querySelectorAll("*")].every((e) => e.getBoundingClientRect().right <= w + 1); }, w), `${label}: Google Ads conversions shows its address, username and password, fitting the screen`);
       if (label === "phone" && process.env.ADS_SHOT) await p.locator("#dashads").screenshot({ path: process.env.ADS_SHOT }).catch(() => {});
       if (label === "phone") {
         await p.tap('[data-a="dashdays"][data-v="7"]'); await wait(1200);
-        ok(await ev(p, () => DASH.days === 7 && document.querySelectorAll("#sheet .chart .bar").length === 14 && document.querySelector('[data-a="dashdays"][data-v="7"]').getAttribute("aria-pressed") === "true"), "the range switches to 7 days");
-        await p.fill("#dash-q", "lions"); await wait(200);
-        ok(await ev(p, () => document.querySelectorAll("#dash-gyms .dgym").length === 1), "searching gyms filters the list");
-        await p.fill("#dash-q", ""); await p.tap('[data-a="dashsort"][data-v="newest"]'); await wait(200);
-        ok(await ev(p, () => document.querySelector("#dash-gyms .dgym b").textContent === "Ad Gym"), "sorting by newest puts the newest gym first");
-        await p.tap("#sheetbar [data-a=back]"); await wait(400);
-        ok(await ev(p, () => document.getElementById("sheet").hidden), "Close goes back to Me");
+        ok(await ev(p, () => DASH.days === 7 && S.ui.sheet.v === "visitors" && document.querySelectorAll("#sheet .chart .bar").length === 7 && document.querySelector('[data-a="dashdays"][data-v="7"]').getAttribute("aria-pressed") === "true"), "the range switches to 7 days, on the same sheet");
+        await ev(p, () => dashLoad(30)); await wait(1200);
       }
+      ok(await fits(), `${label}: Visitors: no sideways scroll`);
+      await p.click("#sheetbar [data-a=back]"); await wait(300);
+      // Sign-ups: its chart, the newest and where they came from.
+      await p.click('#teamrows [data-v="signups"]'); await wait(600);
+      t = await ev(p, () => document.getElementById("sheet").innerText);
+      ok(/Newest/i.test(t) && /Where sign-ups come from/i.test(t) && /used the app this week/i.test(t) && await ev(p, () => document.querySelectorAll("#sheet .chart .bar").length === 30), `${label}: Sign-ups: chart, newest, sources and people`);
+      ok(await fits(), `${label}: Sign-ups: no sideways scroll`);
+      await p.click("#sheetbar [data-a=back]"); await wait(300);
       ok(!p.errs.length, `${label}: no script errors: ` + p.errs.join(", "));
       await p.context().close();
     }

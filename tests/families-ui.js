@@ -1,5 +1,6 @@
-// Families through the real screens: a parent with two kids signs up once, switches with "Booking for", adds a third kid from
-// that kid's invite link, pays for the family, and the coach sends one reminder for brothers and sisters.
+// Families through the real screens: a parent with two kids signs up once, sees the whole family on Me, books them with "who's
+// coming?" toggles (no switching), adds a third kid from that kid's invite link, pays once for the family, and the coach sends one
+// reminder for brothers and sisters.
 // Usage: DATABASE_URL=postgres://.../<something>test node tests/families-ui.js  (wipes that database)
 const { chromium, devices } = require("playwright"); const { spawn } = require("child_process"); const path = require("path"); const { Pool } = require("pg");
 const { startMailSink } = require("./fixture-gym");
@@ -47,41 +48,79 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(/Signing up for Lerato/.test(t) && /Lerato Dlamini/.test(t) && /Sipho Dlamini/.test(t) && await ev(mom, () => document.querySelectorAll("#kidsform [name=kid]:checked").length === 2), "one question about the kids with her number, both ticked: " + t.slice(0, 200));
     await narrow(mom, "kids question");
     await mom.tap('#sheetbar [data-a="authkids"][data-v="go"]'); await mom.waitForTimeout(1500); await closeIntro(mom);
-    ok(/Booking for: Lerato/.test(await bar(mom)), "signed in, the top says 'Booking for: Lerato': " + (await bar(mom)));
+    ok(!(await bar(mom)) && await ev(mom, () => !document.querySelector('[data-a="famopen"]')), "signed in, there's no 'Booking for' switch at the top any more");
     ok(await ev(mom, () => API.me.family.length === 2 && API.me.account.name === "Thandi Dlamini"), "both kids on one login, the parent's own");
 
-    // ---- Switch to Sipho and book his class.
-    await mom.tap('[data-a="famopen"]'); await mom.waitForTimeout(400);
-    t = await sheet(mom); ok(/Who's this for\?/.test(t) && /Lerato Dlamini/.test(t) && /Sipho Dlamini/.test(t), "Booking for opens a list of the kids");
-    await mom.tap(`#sheet [data-a="famswitch"][data-v="${ids.sipho}"]`); await mom.waitForTimeout(1500);
-    ok(/Booking for: Sipho/.test(await bar(mom)) && /Booking for Sipho/.test(await toast(mom)), "one tap switches to Sipho");
-    await ev(mom, () => { API.classes = null; go("book"); }); await mom.waitForTimeout(900);
-    ok(/Booking for: Sipho/.test(await bar(mom)), "Classes shows who it's booking for");
+    // ---- Me: the whole family at once. The parent first ("You"), each kid with a fees dot and next class; tapping a kid opens their page here.
+    await ev(mom, () => { API.fam = undefined; go("me"); }); await mom.waitForTimeout(1200);
+    let strip = await ev(mom, () => { const x = document.getElementById("famstrip"); return x ? { text: x.innerText.replace(/\s+/g, " "), who: [...x.querySelectorAll('[data-a="famperson"] b')].map((b) => b.textContent), dots: [...x.querySelectorAll(".famav .fdot")].map((d) => d.className), top: x.getBoundingClientRect().top } : null; });
+    ok(strip && strip.who.join(",") === "You,Lerato,Sipho" && /Your family/i.test(strip.text), "Me starts with Your family: You, Lerato and Sipho: " + JSON.stringify(strip));
+    ok(strip && strip.dots.length === 2 && strip.dots.every((d) => /owed/.test(d)) && /R\s?1[\s ]000 due/.test(strip.text) && /Pay/.test(strip.text), "a red dot on each kid who owes, and one family total with Pay: " + JSON.stringify(strip));
+    ok(strip && strip.top < 420, "the strip is at the top of Me (" + (strip && Math.round(strip.top)) + "px)");
+    ok(await ev(mom, () => !/On this login|Book for/.test(document.getElementById("app").innerText)), "the old 'On this login · Book for' list is gone");
+    await narrow(mom, "Me with the family strip");
+    await mom.tap(`#famstrip [data-a="famperson"][data-v="${ids.sipho}"]`); await mom.waitForTimeout(500);
+    t = await sheet(mom); ok(/Sipho Dlamini/.test(t) && /R\s?500 due/.test(t) && /Nov/.test(t) && /No class booked/.test(t) && await ev(mom, (id) => S.ui.sheet.k === "famperson" && API.me.id !== id, ids.sipho), "tapping Sipho opens his page inside the parent's account (fees, next class), without switching: " + t.slice(0, 200));
+    await narrow(mom, "a kid's page");
+    await mom.tap('#sheetbar [data-a="famclasses"]'); await mom.waitForTimeout(1200);
+    ok(await ev(mom, () => S.ui.tab === "classes"), "Book a class goes to Classes");
+
+    // ---- Booking: "who's coming?" toggles on the class. One tap books Sipho; the app stays on Lerato.
     const day = await ev(mom, () => dayKey(API.classes.find((c) => c.title === "Kids BJJ").startsAt)); await mom.tap(`[data-a="calday"][data-v="${day}"]`); await mom.waitForTimeout(300);
-    await mom.locator('.bookcard [data-a="rsvp"]').first().tap(); await mom.waitForTimeout(1000);
-    ok(await ev(mom, () => /You're booked/.test(document.querySelector(".bookcard").innerText)), "Sipho is booked");
+    let tg = await ev(mom, () => [...document.querySelectorAll(".bookcard .famwho .whob")].map((b) => b.textContent.trim() + ":" + b.getAttribute("aria-pressed")));
+    ok(tg.join(",") === "Lerato:false,Sipho:false", "the class card has a toggle per kid, none booked: " + JSON.stringify(tg));
+    ok(await ev(mom, () => [...document.querySelectorAll(".bookcard .whob")].every((b) => b.getBoundingClientRect().height >= 44)), "the toggles are big enough to tap (44px)");
+    await mom.tap(`.bookcard .whob[data-who="${ids.sipho}"]`); await mom.waitForTimeout(1500);
+    ok(/Sipho is booked/.test(await toast(mom)) && await ev(mom, (id) => document.querySelector(`.bookcard .whob[data-who="${id}"]`).getAttribute("aria-pressed") === "true", ids.sipho), "one tap: 'Sipho is booked', and his toggle is on");
+    ok(await ev(mom, (id) => API.me.id === id, ids.lerato), "the app is still on Lerato (no switch)");
+    const att = await ev(co, async () => { const c = (await api("GET", "/classes")).classes.find((x) => x.title === "Kids BJJ"); return (await api("GET", "/coach/classes/" + c.id)).attendees.map((a) => a.name); });
+    ok(att.length === 1 && att[0] === "Sipho Dlamini", "the coach sees Sipho booked: " + JSON.stringify(att));
+    ok(await ev(mom, () => /Booked/i.test(document.getElementById("fambooked").innerText) && /Kids BJJ\s*·\s*Sipho/.test(document.getElementById("fambooked").innerText)), "Classes lists the family's bookings together: 'Kids BJJ · Sipho'");
+    // The same toggles in the class's sheet; booking Lerato too.
+    await ev(mom, () => bookSheet(API.classes.find((c) => c.title === "Kids BJJ").id)); await mom.waitForTimeout(400);
+    ok(/Who's coming\?/i.test(await sheet(mom)) && await ev(mom, () => document.querySelectorAll("#famcoming .whob").length === 2), "the class sheet asks Who's coming?, with the same toggles");
+    await mom.tap(`#famcoming .whob[data-who="${ids.lerato}"]`); await mom.waitForTimeout(1500);
+    ok(await ev(mom, () => [...document.querySelectorAll("#famcoming .whob")].every((b) => b.getAttribute("aria-pressed") === "true")), "both kids are on now");
+    await narrow(mom, "class sheet with who's coming");
+    await ev(mom, () => { hideSheet(); go("map"); }); await mom.waitForTimeout(1200);
+    t = await ev(mom, () => (document.querySelector(".mapstrip .scls") || {}).innerText || "");
+    ok(/Kids BJJ/.test(t) && /Lerato, Sipho/.test(t), "the Map's class line names who's going: " + t);
+    // Cancelling one is one tap too.
+    await ev(mom, () => go("classes")); await mom.waitForTimeout(900); await mom.tap(`[data-a="calday"][data-v="${day}"]`); await mom.waitForTimeout(300);
+    await mom.tap(`.bookcard .whob[data-who="${ids.lerato}"]`); await mom.waitForTimeout(1500);
+    ok(/Lerato's booking is cancelled/.test(await toast(mom)), "tapping Lerato again cancels hers: " + (await toast(mom)));
+    // Each kid's own training: their map and journal, picked from their page (the one thing that's still per person).
+    await ev(mom, (id) => { go("me"); famPersonSheet(id); }, ids.sipho); await mom.waitForTimeout(500);
+    await mom.tap(`#sheet [data-a="famswitch"][data-v="${ids.sipho}"]`); await mom.waitForTimeout(1500);
+    ok(/Sipho's map and journal/.test(await toast(mom)) && await ev(mom, (id) => API.me.id === id, ids.sipho), "'Show Sipho's map and journal' shows his");
     ok(await ev(mom, () => addSession({ id: "sipho-log", date: todayK(), mins: 60, notes: "Sipho trained" })) === true, "Sipho's journal entry is saved to his account");
-    await mom.tap('[data-a="famopen"]'); await mom.waitForTimeout(400); await mom.tap(`#sheet [data-a="famswitch"][data-v="${ids.lerato}"]`); await mom.waitForTimeout(1500);
-    await ev(mom, () => { API.classes = null; go("book"); }); await mom.waitForTimeout(900); await mom.tap(`[data-a="calday"][data-v="${day}"]`); await mom.waitForTimeout(300);
-    ok(await ev(mom, () => !/You're booked/.test(document.querySelector(".bookcard").innerText)), "back on Lerato, Sipho's booking isn't hers");
-    ok(await ev(mom, () => !S.sessions.some((s) => s.id === "sipho-log")), "and neither is his journal");
+    await ev(mom, (id) => famPersonSheet(id), ids.lerato); await mom.waitForTimeout(400); await mom.tap(`#sheet [data-a="famswitch"][data-v="${ids.lerato}"]`); await mom.waitForTimeout(1500);
+    ok(await ev(mom, () => !S.sessions.some((s) => s.id === "sipho-log")), "back on Lerato's, his journal isn't hers");
     const coachView = await ev(co, async () => (await api("GET", "/coach/roster")).people.filter((p) => /Dlamini/.test(p.name)).map((p) => [p.name, p.parentName, p.offline]));
     ok(coachView.length === 3 && coachView.filter((x) => x[1] === "Thandi Dlamini" && !x[2]).length === 2, "the coach sees each kid on their own, with the parent: " + JSON.stringify(coachView));
 
-    // ---- Kabelo's invite link opened while signed in: one tap adds him.
+    // ---- Kabelo's invite link opened while signed in: one tap adds him, and the app stays where it was.
     await mom.goto(URL + "/app/" + ids.claim); await mom.waitForTimeout(1600);
     t = await sheet(mom); ok(/Add Kabelo to your login\?/.test(t), "a kid's link opened while signed in offers to add him: " + t.slice(0, 120));
-    await mom.tap('#sheetbar [data-a="kidclaim"]'); await mom.waitForTimeout(1500);
-    ok(/Booking for: Kabelo/.test(await bar(mom)) && await ev(mom, () => API.me.family.length === 3), "Kabelo is on the login, and the app books for him");
-    await narrow(mom, "Booking for bar");
+    await mom.tap('#sheetbar [data-a="kidclaim"]'); await mom.waitForTimeout(2000);
+    ok(await ev(mom, (id) => API.me.family.length === 3 && API.me.id === id, ids.lerato) && /Kabelo is on your login/.test(await toast(mom)), "Kabelo is on the login, and the app didn't turn into his");
+    await ev(mom, () => { API.fam = undefined; go("me"); }); await mom.waitForTimeout(1200);
+    ok(await ev(mom, () => [...document.querySelectorAll('#famstrip [data-a="famperson"] b')].map((b) => b.textContent).join(",") === "You,Lerato,Sipho,Kabelo"), "and he's in the family strip");
+    await narrow(mom, "family strip with three kids");
 
-    // ---- The Pay sheet: the family total and a line per kid, each with their own reference.
-    await mom.tap('[data-a="famopen"]'); await mom.waitForTimeout(400); await mom.tap(`#sheet [data-a="famswitch"][data-v="${ids.lerato}"]`); await mom.waitForTimeout(1500);
-    await ev(mom, async () => { await loadPay(); myPaySheet(); }); await mom.waitForTimeout(400);
+    // ---- One family Pay: one total, who and which months it covers, one Pay. The Map's red chip opens the same sheet.
+    await ev(mom, async () => { API.pay = undefined; await loadPay(); go("map"); }); await mom.waitForTimeout(1200);
+    t = await ev(mom, () => (document.getElementById("duechip") || {}).innerText || "");
+    ok(/R\s?1[\s ]500 due · Pay/.test(t), "the Map's chip has the family total: " + t);
+    await mom.tap("#duechip"); await mom.waitForTimeout(600);
     t = await ev(mom, () => (document.getElementById("payfamily") || {}).innerText || "");
-    ok(/Lerato Dlamini/.test(t) && /Sipho Dlamini/.test(t) && /Kabelo Dlamini/.test(t) && /Family total:?\s*R\s?1[\s ]500/.test(t) && (t.match(/JF[A-Z0-9]+/g) || []).length === 3, "the parent's Pay sheet shows the family total and each kid with their reference: " + t);
+    ok(/Lerato/.test(t) && /Sipho/.test(t) && /Kabelo/.test(t) && (t.match(/Nov/g) || []).length === 3 && /Family total:?\s*R\s?1[\s ]500/.test(t) && /One payment covers everyone/.test(t), "the family Pay sheet: who, which months, one total: " + t);
+    ok(await ev(mom, () => S.ui.sheet.k === "mypay" && /Family fees/.test(document.querySelector("#sheet .sheettitle").innerText) && !document.querySelector("#sheet .feedots")), "titled Family fees, without one person's month dots");
     ok(await ev(mom, () => Number(document.getElementById("mypop-amt").value) === 1500), "the proof amount starts at the family total");
     await narrow(mom, "family Pay sheet");
+    await ev(mom, () => { hideSheet(); go("me"); }); await mom.waitForTimeout(800); await mom.tap("#famfee"); await mom.waitForTimeout(600);
+    ok(await ev(mom, () => S.ui.sheet && S.ui.sheet.k === "mypay" && !!document.getElementById("payfamily")), "the strip's Pay opens the same sheet");
+    await ev(mom, () => hideSheet());
 
     // ---- The coach's Money: one WhatsApp reminder for brothers and sisters, with one total and a line per kid.
     await ev(co, async () => { await coachLoad("roster"); COACH.money = null; COACH.moneyView = "month"; COACH.moneyFilter = "owing"; coachGo("money"); }); await co.waitForTimeout(1500);
@@ -123,7 +162,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(/Signed in as Thandi Dlamini/.test(await toast(mom3)) || /Add Naledi to your login\?/.test(t), "the welcome uses the parent's name");
     ok(/Add Naledi to your login\?/.test(t), "and Naledi is offered right away: " + t.slice(0, 120));
     await mom3.tap('#sheetbar [data-a="kidclaim"]'); await mom3.waitForTimeout(1500);
-    ok(/Booking for: Naledi/.test(await bar(mom3)) && await ev(mom3, () => API.me.family.length === 4), "one tap adds Naledi to her login");
+    ok(await ev(mom3, () => API.me.family.length === 4 && !/Naledi/.test(API.me.name)), "one tap adds Naledi to her login (the app stays where it was)");
     await mom3.context().close();
 
     // ---- The coach can unlink a kid from a login.

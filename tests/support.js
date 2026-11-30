@@ -148,7 +148,7 @@ const refusedAsSupport = (r) => r.s === 403 && !!r.j && (r.j.support === true ||
     ok(JSON.stringify(denied) === JSON.stringify(want), "the deny list covers exactly the guarded routes: extra " + JSON.stringify(denied.filter((x) => !want.includes(x))) + " missing " + JSON.stringify(want.filter((x) => !denied.includes(x))));
     // Anything else that sounds like money settings, ownership or the owner's login must be a read, or on this list of what support may do.
     const MAY = ["GET /coach/gym/pay", "PATCH /coach/gym/pay-soon", "PATCH /coach/gym/access-fee", "PATCH /coach/gym/private-price", "GET /coach/paystack", "GET /coach/paystack/banks", "GET /coach/payfast",
-      "GET /coach/billing", "GET /coach/beta", "GET /me", "GET /me/pay", "GET /me/notices", "POST /me/notices/seen", "GET /me/membership", "GET /me/attended", "POST /me/programme/caught-up", "GET /coach/support",
+      "GET /coach/billing", "GET /coach/beta", "GET /me", "GET /me/pay", "GET /me/family", "GET /me/notices", "POST /me/notices/seen", "GET /me/membership", "GET /me/attended", "POST /me/programme/caught-up", "GET /coach/support",
       "PATCH /coach/gym", "DELETE /coach/gym/pay", "GET /coach/payments", "GET /coach/payments/months"];
     const sensitive = routes.map(([m, p]) => `${m} ${p}`).filter((k) => /gym\/pay|paystack|payfast|refund|billing|\/coach\/head|\/coach\/gym$|assistant|beta|support| \/me(\/|$)| \/auth\//.test(k) && !/^POST \/(paystack\/webhook|payfast\/notify)$/.test(k.replace(/^\w+ /, "POST ")));
     const unreviewed = sensitive.filter((k) => !denied.includes(k) && !MAY.includes(k) && !k.startsWith("GET /admin") && !k.endsWith("/admin/support/exit") && !/\/admin\//.test(k));
@@ -276,7 +276,7 @@ const refusedAsSupport = (r) => r.s === 403 && !!r.j && (r.j.support === true ||
       bx.sup = r.j.support.id; await bx("POST", "/admin/support/exit", {});
     }
 
-    // ---------- on the phone (iPhone 13): the dashboard, the banner, switched-off buttons, the owner's list ----------
+    // ---------- on the phone (iPhone 13): the Team tab, the banner, switched-off buttons, the owner's list ----------
     b = await chromium.launch();
     const ctxFor = async (c) => { const ctx = await b.newContext({ ...devices["iPhone 13"] }); await ctx.addCookies([{ name: "jf_s", value: c.jar.jf_s, url: BASE }]); return ctx; };
     const ev = (pg, fn, arg) => pg.evaluate(fn, arg);
@@ -285,11 +285,13 @@ const refusedAsSupport = (r) => r.s === 403 && !!r.j && (r.j.support === true ||
     const ctx = await ctxFor(boss), pg = await ctx.newPage();
     pg.on("pageerror", (e) => { fail++; fails.push("page error: " + e.message); });
     await pg.goto(BASE + "/app/?dash=1"); await wait(2500);
-    ok(await ev(pg, () => S.ui.sheet && S.ui.sheet.k === "dash" && !!document.querySelector('[data-a="supask"]')), "the dashboard opens (?dash=1) and its gym list offers Manage as support");
+    ok(await ev(pg, () => S.ui.tab === "team" && !!document.querySelector('#teamrows [data-a="teamsheet"][data-v="gyms"]')), "?dash=1 opens the Team tab, with Gyms");
+    await pg.tap('#teamrows [data-a="teamsheet"][data-v="gyms"]'); await wait(800);
+    ok(await ev(pg, () => S.ui.sheet && S.ui.sheet.k === "team" && S.ui.sheet.v === "gyms" && !!document.querySelector('[data-a="supask"]')), "the Gyms sheet offers Manage as support");
     ok(await ev(pg, (id) => !!document.querySelector(`[data-a="supask"][data-v="${id}"]`), A.gym), "for Alpha");
     await ev(pg, (id) => document.querySelector(`[data-a="supask"][data-v="${id}"]`).closest(".dgym").scrollIntoView({ block: "center" }), A.gym); await wait(300);
     await shot(pg, "1-dashboard-manage-as-support.png");
-    ok(await noSideways(pg), "dashboard: no sideways scroll");
+    ok(await noSideways(pg), "Gyms sheet: no sideways scroll");
     await pg.click(`[data-a="supask"][data-v="${A.gym}"]`); await wait(400);
     ok(await ev(pg, () => /Manage Alpha BJJ\?/.test(document.getElementById("sheet").innerText) && /gets an email/.test(document.getElementById("sheet").innerText)), "it asks first, saying the owner is told");
     await Promise.all([pg.waitForNavigation(), pg.click('[data-a="supgo"]')]); await wait(2500);
@@ -334,7 +336,7 @@ const refusedAsSupport = (r) => r.s === 403 && !!r.j && (r.j.support === true ||
     await ev(pg, () => document.querySelector('[data-a="signout"]').scrollIntoView({ block: "center" })); await wait(300);
     await shot(pg, "6-guarded-account-buttons.png");
     await ev(pg, () => gymSec("support")); await wait(800);
-    ok(await ev(pg, () => !!document.getElementById("supportacc") && !document.getElementById("dashpanel")), "support sees the Support access list, and no team tools");
+    ok(await ev(pg, () => !!document.getElementById("supportacc") && !document.getElementById("dashpanel") && document.querySelector('nav.tabs [data-v="team"]').hidden), "support sees the Support access list, and no team tools");
     await ev(pg, () => gymSec("profile")); await wait(600);
     // Normal work from the app goes through and is logged.
     const n0 = (await pool.query("select count(*)::int as n from support_log where summary like 'Changed gym settings (name%'")).rows[0].n;
@@ -342,7 +344,7 @@ const refusedAsSupport = (r) => r.s === 403 && !!r.j && (r.j.support === true ||
     ok((await pool.query("select count(*)::int as n from support_log where summary like 'Changed gym settings (name%'")).rows[0].n === n0 + 1, "a change made in the app is logged");
     // Exit: back to their own app, on the dashboard.
     await Promise.all([pg.waitForNavigation(), pg.click('[data-a="supexit"]')]); await wait(2500);
-    ok(await ev(pg, () => !document.getElementById("supbar") && !API.support && API.me && API.me.admin && API.me.email === "boss@jitsflow.test" && S.ui.sheet && S.ui.sheet.k === "dash"), "Exit: their own app, on the dashboard");
+    ok(await ev(pg, () => !document.getElementById("supbar") && !API.support && API.me && API.me.admin && API.me.email === "boss@jitsflow.test" && S.ui.tab === "team" && !document.querySelector('nav.tabs [data-v="team"]').hidden), "Exit: their own app, on the Team tab");
     ok(!(await ctx.cookies()).some((x) => x.name === "jf_sup") && (await ctx.cookies()).some((x) => x.name === "jf_s" && x.value === bossTok), "the support cookie is gone; their own is the same");
     await ctx.close();
     // The owner's Support access list.

@@ -85,15 +85,18 @@ function client(base) {
     // ---------- the JitsFlow team verifies it ----------
     const ad = await phone(admin);
     await ad.goto(URL + "/app/#me"); await ad.waitForTimeout(900);
-    await ev(ad, () => dashOpen()); await ad.waitForTimeout(1500);
-    ok(await ev(ad, () => { const x = document.getElementById("dashpayouts"); return !!x && /Card payouts to verify · 1/.test(x.textContent) && /Lions BJJ/.test(x.innerText) && /Capitec Bank •••• 7890/.test(x.innerText) && /Company reg\. •••• 5607/.test(x.innerText) && !!x.querySelector('a[href^="https://dashboard.paystack.com"]') && !x.innerText.includes("1234567890"); }),
-      "the team's dashboard lists the account to verify, masked, with a link to Paystack's subaccounts: " + (await ev(ad, () => (document.getElementById("dashpayouts") || {}).innerText)));
-    await wide(ad, "team dashboard");
+    await ev(ad, () => dashOpen()); await ad.waitForTimeout(1800);
+    ok(await ev(ad, () => { const r = [...document.querySelectorAll("#teamneeds .needrow")].find((x) => /Verify payout/.test(x.innerText)); return S.ui.tab === "team" && !!r && /Lions BJJ/.test(r.innerText) && /Capitec Bank ••7890/.test(r.innerText) && !!r.querySelector('[data-a="psverifyopen"]'); }),
+      "the Team tab's Needs you lists the payout to verify, masked, with Verify: " + (await ev(ad, () => (document.getElementById("teamneeds") || {}).innerText)));
+    await ad.tap('#teamneeds [data-a="psverifyopen"]'); await ad.waitForTimeout(500);
+    ok(await ev(ad, () => { const x = document.getElementById("dashpayouts"); return !!x && /Lions BJJ/.test(x.innerText) && /Capitec Bank •••• 7890/.test(x.innerText) && /Company reg\. •••• 5607/.test(x.innerText) && !!x.querySelector('a[href*="dashboard.paystack.com"]') && !!document.querySelector('#sheetbar a[href*="dashboard.paystack.com"]') && !!document.querySelector('#sheetbar [data-a="psverify"]'); }),
+      "Verify opens its sheet: the account masked, a link to Paystack's subaccounts, Mark verified: " + (await ev(ad, () => (document.getElementById("dashpayouts") || {}).innerText)));
+    await wide(ad, "team: verify payout");
     await shot(ad, "admin-verify-list.png", "#dashpayouts");
     await ad.tap('[data-a="psreveal"]'); await ad.waitForTimeout(500);
     ok(await ev(ad, () => /1234567890/.test(document.querySelector(".psrev").innerText) && /2019\/123456\/07/.test(document.querySelector(".psrev").innerText)), "Show full numbers shows them, on tap");
-    await ad.tap('[data-a="psverify"]'); await ad.waitForTimeout(1200);
-    ok(/Verified/.test(await toast(ad)) && await ev(ad, () => /Nothing to verify/.test(document.getElementById("dashpayouts").innerText)), "Mark verified: done, and off the list");
+    await ad.tap('[data-a="psverify"]'); await ad.waitForTimeout(1500);
+    ok(/Verified/.test(await toast(ad)) && await ev(ad, () => document.getElementById("sheet").hidden && ![...document.querySelectorAll("#teamneeds .needrow")].some((x) => /Verify payout/.test(x.innerText))), "Mark verified: done, and off Needs you");
     ok(sink.mails.some((m) => m.to[0] === "thabo@lions.test" && m.subject === "Card payments are on"), "the head coach is emailed that card payments are on");
 
     // ---------- the member pays by card ----------
