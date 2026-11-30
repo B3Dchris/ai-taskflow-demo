@@ -301,6 +301,7 @@ const up = async (base) => { for (let i = 0; i < 80; i++) { try { await fetch(ba
       let t = await ev(p, () => document.getElementById("app").innerText);
       ok(await ev(p, () => S.ui.tab === "team" && location.hash === "#team"), `${label}: Team opens`);
       ok(/Needs you/i.test(t) && await ev(p, () => !!document.querySelector("#teamneeds .needrow") || /Nothing needs you/.test(document.getElementById("teamneeds").innerText)), `${label}: Needs you first: its rows, or one 'Nothing needs you' line`);
+      ok(await ev(p, () => ![...document.querySelectorAll("#teamneeds .needrow")].some((r) => /JF_SECRET/.test(r.innerText)) && (DASH.data.system.secretOk !== false || /JF_SECRET isn't set \(optional\)/.test(document.querySelector(".team").innerText))), `${label}: JF_SECRET (optional) is a quiet note, not something that needs you`);
       ok(await ev(p, () => document.querySelectorAll("#teamneeds .needrow").length === 0 || [...document.querySelectorAll("#teamneeds .needrow")].every((r) => r.querySelectorAll("button,a.btn").length === 1)), `${label}: each Needs you row has its one button`);
       const tiles = await ev(p, () => [...document.querySelectorAll("#teamtiles .mtile")].map((x) => x.innerText.replace(/\s+/g, " ").trim()));
       ok(tiles.length === 3 && tiles[0] === `${ov.visitors.today} visitors today` && tiles[1] === `${ov.totals.new7} sign-ups this week` && new RegExp(`^${ov.totals.gyms} gyms?$`).test(tiles[2]), `${label}: three tiles (visitors today, the real-browser count; sign-ups this week; gyms): ` + JSON.stringify(tiles));

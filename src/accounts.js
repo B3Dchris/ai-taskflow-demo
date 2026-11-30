@@ -1570,13 +1570,14 @@ function bookActions(c,big){
   if(c.kind==="private"&&!isCoach()&&API.privAccess)return API.privAccess.status?`<span class="small muted">Membership ${esc(API.privAccess.status)}</span>`:`<span class="small muted">Members only</span>${b("mypay","",null,"How to join","")}`;
   return b("rsvp",c.id,1,c.kind==="private"?"Book this slot":"Book","primary");
 }
-// A family's group class: "who's coming?" toggles, one per person at this gym (kids first on a kids class). One tap books or cancels
+// A family's group class: "who's coming?" toggles, one per person at this gym (only the kids on a kids class). One tap books or cancels
 // that person; the app stays the parent's. famOn(c): who of the family is booked or waiting.
 const famOf=c=>(c.fam||[]).filter(x=>x.going||x.waitlisted||x.attended);
 const famNames=c=>{const on=new Set(famOf(c).map(x=>x.id));return famHere().filter(x=>on.has(x.id)).map(famName)};
 const famToggles=c=>famHere().length>1&&c.kind!=="private";
-function famWho(c){const ppl=famHere().slice(),ended=clsEnd(c)<Date.now(),st=id=>(c.fam||[]).find(x=>x.id===id)||{};
-  if(kidsClass(c))ppl.sort((a,b)=>(a.self?1:0)-(b.self?1:0));
+function famWho(c){let ppl=famHere().slice();const ended=clsEnd(c)<Date.now(),st=id=>(c.fam||[]).find(x=>x.id===id)||{};
+  // A kids class offers only the kids (the parent stays listed only if already booked into it).
+  if(kidsClass(c)){const k=ppl.filter(x=>!x.self||(st(x.id).going||st(x.id).waitlisted||st(x.id).attended));if(k.length)ppl=k}
   return `<div class="famwho" role="group" aria-label="Who's coming to ${esc(c.title)}, ${esc(dayLabel(c.startsAt))} ${esc(fmtTime(c.startsAt))}?">${ppl.map(x=>{const t=st(x.id),on=!!(t.going||t.waitlisted||t.attended);
     return `<button class="whob${t.waitlisted?" wait":""}" data-a="famrsvp" data-v="${esc(c.id)}" data-who="${esc(x.id)}" aria-pressed="${on}"${ended||t.attended?" disabled":""}>${on?`<i aria-hidden="true">✓</i>`:""}${esc(famName(x))}${t.waitlisted?" · waiting":t.attended?" · trained":""}</button>`}).join("")}</div>`}
 function bookCard(c){
@@ -2574,7 +2575,7 @@ function teamRefresh(){const sh=document.getElementById("sheet"),open=sh&&!sh.hi
   if(k==="team")teamSheet(S.ui.sheet.v,true);else if(k==="psv")psvSheet(S.ui.sheet.id,true);else if(!open&&S.ui.tab==="team")render()}
 function dashSheet(){teamRefresh()}
 // Needs you: [{t: what, sub: which gym and how much, btn: its one button, more: the full story (Details)}].
-function teamNeeds(){const d=DASH.data,y=(d&&d.system)||{},x=y.paystack||{},pfo=y.payfastOps||{},b=BETA.data,out=[];
+function teamNeeds(){TEAM.notes=[];const d=DASH.data,y=(d&&d.system)||{},x=y.paystack||{},pfo=y.payfastOps||{},b=BETA.data,out=[];
   const B=(a,v,l,pri)=>`<button class="btn sm${pri?" primary":""}" data-a="${a}" data-v="${esc(v)}">${l}</button>`,R=(t,sub,btn,more)=>out.push({t,sub,btn,more});
   for(const g of x.toVerify||[])R("Verify payout",`${g.gym} · ${g.bankName} ••${g.last4}`,B("psverifyopen",g.id,"Verify",1));
   for(const v of x.disputes||[])if(v.status==="resolved")R(`Chargeback resolved · ${money(v.cents||0,"ZAR")}`,`${v.gym||"A gym"} · ${v.resolution||"no resolution given"}`,B("psseen","dispute:"+v.id,"Done"));
@@ -2587,7 +2588,7 @@ function teamNeeds(){const d=DASH.data,y=(d&&d.system)||{},x=y.paystack||{},pfo=
   const det=(t,sub,more)=>R(t,sub,null,more);
   for(const g of y.planSync||[])det(`${g.name}'s plan price isn't at PayFast yet`,"Still trying",g.error);
   if((y.payfastBroken||[]).length)det("PayFast needs reconnecting",y.payfastBroken.map(g=>g.name).join(", "),"Their saved keys can't be decrypted; the head coaches have been emailed.");
-  if(d&&y.secretOk===false)det("JF_SECRET isn't set","Set it in Render","Gyms' PayFast keys are sealed with a key made from the database address, which changes with the database password. Set JF_SECRET in Render (a long random value); keys are sealed again with it on the next start.");
+  if(d&&y.secretOk===false)TEAM.notes.push({t:"JF_SECRET isn't set (optional)",sub:"Set it in Render",more:"Gyms' PayFast keys are sealed with a key made from the database address, which changes with the database password. Set JF_SECRET in Render (a long random value); keys are sealed again with it on the next start."});
   if(y.cardsTestMode&&y.production)det("Plan payments in test mode","PAYFAST_MERCHANT_ID isn't set","Payments go to PayFast's sandbox and no real money moves.");
   if(x.test&&y.production)det("Member card payments in test mode","PAYSTACK_SECRET_KEY is a test key","No real money moves.");
   if(y.ai&&y.ai.paused)det("Reading with AI is paused today","The daily budget is used up","Proofs are kept for coaches to check by hand.");
@@ -2595,7 +2596,7 @@ function teamNeeds(){const d=DASH.data,y=(d&&d.system)||{},x=y.paystack||{},pfo=
     const fb=b.feedback.filter(f=>!f.done).length;if(fb)R(`Beta feedback · ${fb}`,"To read",B("teamsheet","beta","Open"))}
   return out}
 function viewTeam(){if(!isTeamUser())return `${header()}<div class="empty">Team tools are for the JitsFlow team.</div>`;teamLoad();
-  const d=DASH.data,T=d&&d.totals,ns=d?teamNeeds():[];TEAM.needs=ns;
+  const d=DASH.data,T=d&&d.totals,ns=d?teamNeeds():[],notes=d?TEAM.notes:[];TEAM.needs=ns.concat(notes);
   const tile=(n,l,k)=>`<button class="mtile" data-a="teamsheet" data-v="${k}"><b>${d?nf(n):"…"}</b><span>${l}</span></button>`;
   const row=(k,l,sub)=>`<button class="navrow" data-a="teamsheet" data-v="${k}"><span><b>${l}</b>${sub?`<span class="small muted">${sub}</span>`:""}</span><span class="chev" aria-hidden="true">›</span></button>`;
   const o=d&&d.outreach,bg=BETA.data?BETA.data.gyms.filter(g=>g.beta&&g.beta.status==="accepted").length:null;
@@ -2606,8 +2607,8 @@ function viewTeam(){if(!isTeamUser())return `${header()}<div class="empty">Team 
     <div class="stack-lg"><div class="mtiles" id="teamtiles">${tile(d&&d.visitors.today,"visitors today","visitors")}${tile(T&&T.new7,"sign-ups this week","signups")}${tile(T&&T.gyms,`gym${T&&T.gyms===1?"":"s"}`,"gyms")}</div>
     <div class="list navrows" id="teamrows">${row("gyms",`Gyms${d?" · "+nf(d.gyms.length):""}`,"Manage as support from here")}${row("signups","Sign-ups",T?`${nf(T.new7)} this week · ${nf(T.active7)} used the app`:"")}
       ${row("visitors","Visitors and ads",d?`${nf(d.visitors.week)} this week${d.ads?` · ${nf(d.ads.gym+d.ads.member)} from ads`:""}`:"")}${row("outreach","Outreach",o?`${nf(o.sent)} sent · ${nf(o.claimed)} claimed`:"")}${row("beta","Beta",bg!==null?`${nf(bg)} in the beta`:"")}</div>
-    ${d&&d.system&&d.system.ai&&d.system.ai.on?`<p class="small muted">AI today: ${nf(d.system.ai.calls)} of ${nf(d.system.ai.maxCalls)} reads${(d.system.payfastOps||{}).trying?` · ${nf(d.system.payfastOps.trying)} PayFast cancel${d.system.payfastOps.trying===1?"":"s"} being retried`:""}.</p>`:""}</div></div></div>`}
-const TEAM={needs:[]};
+    ${notes.map((n,j)=>`<p class="small muted teamnote">${esc(n.t)} · <button class="linkbtn small" data-a="teamwhy" data-v="${ns.length+j}">Details</button></p>`).join("")}${d&&d.system&&d.system.ai&&d.system.ai.on?`<p class="small muted">AI today: ${nf(d.system.ai.calls)} of ${nf(d.system.ai.maxCalls)} reads${(d.system.payfastOps||{}).trying?` · ${nf(d.system.payfastOps.trying)} PayFast cancel${d.system.payfastOps.trying===1?"":"s"} being retried`:""}.</p>`:""}</div></div></div>`}
+const TEAM={needs:[],notes:[]};
 function teamWhy(i){const n=TEAM.needs[+i];if(!n)return;S.ui.sheet={k:"teamwhy"};S.ui.stack=[];openSheet(`${sheetHead("Needs you")}<div class="stack-lg"><h1>${esc(n.t)}</h1><p><b>${esc(n.sub||"")}</b></p>${n.more?`<p>${esc(n.more)}</p>`:""}</div>`)}
 const daysSeg=()=>`<div class="seg3" role="group" aria-label="Days shown">${[7,30,90].map(n=>`<button data-a="dashdays" data-v="${n}" aria-pressed="${DASH.days===n}">${n} days</button>`).join("")}</div>`;
 // One Team sheet: gyms, sign-ups, visitors and ads, beta. (Outreach has its own.)
